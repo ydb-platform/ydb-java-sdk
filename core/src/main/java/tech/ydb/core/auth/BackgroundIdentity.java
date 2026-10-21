@@ -1,11 +1,11 @@
 package tech.ydb.core.auth;
 
 import java.time.Clock;
-import java.time.Duration;
 import java.time.Instant;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
@@ -20,9 +20,9 @@ import org.slf4j.LoggerFactory;
 public class BackgroundIdentity implements tech.ydb.auth.AuthIdentity {
     private static final Logger logger = LoggerFactory.getLogger(BackgroundIdentity.class);
 
-    // Delays before retrying a failed background update while the current token is still valid
-    private static final long RETRY_MIN_DELAY_MS = 1_000;
-    private static final long RETRY_MAX_DELAY_MS = 60_000;
+    // Max backoff will be random delay from 28.8s to 57.6s
+    private static final long RETRY_BACKOFF_MS = 450;
+    private static final long RETRY_CEILING = 6;
 
     public interface Rpc extends AutoCloseable {
         class Token {
@@ -90,10 +90,10 @@ public class BackgroundIdentity implements tech.ydb.auth.AuthIdentity {
         return state.get().validate(clock.instant()).token();
     }
 
-    private static Instant nextRetry(Instant now, int failedUpdates) {
-        // 1s, 2s, 4s, ... up to 1 minute
-        long delayMs = RETRY_MIN_DELAY_MS << Math.min(failedUpdates - 1, 10);
-        return now.plus(Duration.ofMillis(Math.min(delayMs, RETRY_MAX_DELAY_MS)));
+    private static Instant nextRetry(Instant now, int retryNumber) {
+        int slots = 1 << Math.min(retryNumber, RETRY_CEILING);
+        long delay = RETRY_BACKOFF_MS * slots;
+        return now.plusMillis(delay + ThreadLocalRandom.current().nextLong(delay));
     }
 
     private <T> T unwrap(CompletableFuture<T> future) {
@@ -154,12 +154,12 @@ public class BackgroundIdentity implements tech.ydb.auth.AuthIdentity {
 
     private class BackgroundLogin implements State {
         private final Rpc.Token token;
-        private final int failedUpdates;
+        private final int retryNumber;
         private final CompletableFuture<State> future = new CompletableFuture<>();
 
-        BackgroundLogin(Rpc.Token token, int failedUpdates) {
+        BackgroundLogin(Rpc.Token token, int retryNumber) {
             this.token = token;
-            this.failedUpdates = failedUpdates;
+            this.retryNumber = retryNumber;
         }
 
         @Override
@@ -187,8 +187,8 @@ public class BackgroundIdentity implements tech.ydb.auth.AuthIdentity {
                 }
 
                 // else retry background login after a delay, every getToken() would retry it immediately otherwise
-                int failed = failedUpdates + 1;
-                return updateState(this, new LoggedInState(token, nextRetry(now, failed), failed));
+                Instant nextUpdateAt = nextRetry(now, retryNumber);
+                return updateState(this, new LoggedInState(token, nextUpdateAt, retryNumber + 1));
             }
 
             if (future.isDone()) {
