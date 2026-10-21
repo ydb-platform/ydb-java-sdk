@@ -1,36 +1,33 @@
 package tech.ydb.core.auth;
 
 import java.time.Clock;
-import java.time.Duration;
 import java.time.Instant;
-import java.time.ZoneId;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.Assert;
+import org.junit.Before;
 import org.junit.Test;
+import org.mockito.Mockito;
+
 
 public class BackgroundIdentityTest {
-    private final Instant now = Instant.EPOCH;
-    private final Clock clock = Clock.fixed(now, ZoneId.of("UTC"));
+    private final Clock clock = Mockito.mock(Clock.class);
+    private final BackgroundIdentity.Rpc rpc = Mockito.mock(BackgroundIdentity.Rpc.class);
 
-    private static class MockedRpc implements BackgroundIdentity.Rpc {
-        private final CompletableFuture<Token> tokenFuture = new CompletableFuture<>();
+    // Wednesday, June 1, 2022 00:00:00 UTC
+    private final Instant now = Instant.ofEpochSecond(1654041600);
 
-        @Override
-        public CompletableFuture<Token> getTokenAsync() {
-            return tokenFuture;
-        }
-
-        @Override
-        public int getTimeoutSeconds() {
-            return 60;
-        }
+    @Before
+    public void init() {
+        Mockito.when(clock.instant()).thenReturn(now);
     }
 
-    @Test(timeout = 30_000)
+    @Test
     public void interruptedGetTokenDoesNotBreakIdentity() throws InterruptedException {
-        MockedRpc rpc = new MockedRpc();
+        CompletableFuture<BackgroundIdentity.Rpc.Token> f1 = new CompletableFuture<>();
+        Mockito.when(rpc.getTokenAsync()).thenReturn(f1);
+
         BackgroundIdentity identity = new BackgroundIdentity(clock, rpc);
 
         AtomicReference<Throwable> caught = new AtomicReference<>();
@@ -49,19 +46,11 @@ public class BackgroundIdentityTest {
         reader.join();
 
         Assert.assertNotNull("interrupted getToken must report a failure", caught.get());
-        Assert.assertFalse(
-                "interrupt must not surface as a NullPointerException",
-                caught.get() instanceof NullPointerException
-        );
+        Assert.assertTrue(caught.get().getClass() == RuntimeException.class);
+        Assert.assertEquals("authentication update was interrupted", caught.get().getMessage());
 
         // the identity must recover once the login completes
-        rpc.getTokenAsync().complete(
-                new BackgroundIdentity.Rpc.Token(
-                        "token-value",
-                        now.plus(Duration.ofHours(2)),
-                        now.plus(Duration.ofHours(1))
-                )
-        );
+        f1.complete(new BackgroundIdentity.Rpc.Token("token-value", now.plusSeconds(3600), now.plusSeconds(1800)));
 
         Assert.assertEquals("token-value", identity.getToken());
     }
