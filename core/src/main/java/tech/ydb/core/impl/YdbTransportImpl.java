@@ -37,6 +37,7 @@ public class YdbTransportImpl extends BaseGrpcTransport {
     private final AuthCallOptions callOptions;
     private final EndpointPool endpointPool;
     private final GrpcChannelPool channelPool;
+    private final Duration channelShutdownTimeout;
     private final YdbDiscovery discovery;
     private final Tracer tracer;
 
@@ -57,7 +58,9 @@ public class YdbTransportImpl extends BaseGrpcTransport {
                 channelFactory, builder);
         this.channelPool = new GrpcChannelPool(channelFactory, scheduler, builder.getChannelShutdownTimeout());
         this.endpointPool = new EndpointPool(balancingSettings);
-        DiscoveryHandler handler = new DiscoveryHandler(builder.getBuildInfo(), builder.getChannelShutdownTimeout());
+        this.channelShutdownTimeout = builder.getChannelShutdownTimeout();
+
+        DiscoveryHandler handler = new DiscoveryHandler(builder.getBuildInfo());
         this.discovery = new YdbDiscovery(handler, scheduler, database, discoveryTimeout);
     }
 
@@ -84,7 +87,7 @@ public class YdbTransportImpl extends BaseGrpcTransport {
         channelPool.shutdown();
         callOptions.close();
 
-        YdbSchedulerFactory.shutdownScheduler(scheduler);
+        YdbSchedulerFactory.shutdownScheduler(scheduler, channelShutdownTimeout.plusSeconds(5));
     }
 
     @Override
@@ -131,11 +134,9 @@ public class YdbTransportImpl extends BaseGrpcTransport {
 
     private class DiscoveryHandler implements YdbDiscovery.Handler {
         private final String baseBuildInfo;
-        private final Duration channelShutdownTimeout;
 
-        DiscoveryHandler(String buildInfo, Duration channelShutdownTimeout) {
+        DiscoveryHandler(String buildInfo) {
             this.baseBuildInfo = buildInfo;
-            this.channelShutdownTimeout = channelShutdownTimeout;
         }
 
         @Override
@@ -158,7 +159,13 @@ public class YdbTransportImpl extends BaseGrpcTransport {
         public GrpcTransport createDiscoveryTransport() {
             String buildInfo = Observability.getDiscoveryBuildInfo(baseBuildInfo);
             return new FixedCallOptionsTransport(
-                    scheduler, callOptions, database, buildInfo, channelShutdownTimeout, serverEndpoint, channelFactory
+                    scheduler,
+                    callOptions,
+                    database,
+                    buildInfo,
+                    Duration.ofSeconds(1), // discovery transport must not use long-life calls
+                    serverEndpoint,
+                    channelFactory
             );
         }
     }

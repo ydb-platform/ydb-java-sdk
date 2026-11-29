@@ -1,5 +1,6 @@
 package tech.ydb.core.impl;
 
+import java.time.Duration;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
@@ -38,16 +39,21 @@ public class YdbSchedulerFactory {
         return Executors.newScheduledThreadPool(threads, new YdbThreadFactory());
     }
 
+    @Deprecated
     public static boolean shutdownScheduler(ScheduledExecutorService scheduler) {
+        return shutdownScheduler(scheduler, Duration.ofMillis(WAIT_FOR_SHUTDOWN_MS));
+    }
+
+    public static boolean shutdownScheduler(ScheduledExecutorService scheduler, Duration timeout) {
         try {
             scheduler.shutdown();
-            boolean closed = scheduler.awaitTermination(WAIT_FOR_SHUTDOWN_MS, TimeUnit.MILLISECONDS);
+            boolean closed = scheduler.awaitTermination(timeout.toMillis(), TimeUnit.MILLISECONDS);
             if (!closed) {
                 logger.warn("ydb scheduler shutdown timeout exceeded, terminate");
                 for (Runnable task: scheduler.shutdownNow()) {
                     logger.warn("   task {} is terminated", task);
                 }
-                closed = scheduler.awaitTermination(WAIT_FOR_SHUTDOWN_MS, TimeUnit.MILLISECONDS);
+                closed = scheduler.awaitTermination(timeout.toMillis(), TimeUnit.MILLISECONDS);
                 if (!closed) {
                     logger.warn("ydb scheduler shutdown problem");
                 }

@@ -63,11 +63,17 @@ public class GrpcTransportBuilderTest {
                 () -> builder.withChannelShutdownTimeout(Duration.ZERO));
         Exception ex2 = Assert.assertThrows(IllegalArgumentException.class,
                 () -> builder.withChannelShutdownTimeout(Duration.ofSeconds(5).negated()));
+        Exception ex3 = Assert.assertThrows(IllegalArgumentException.class,
+                () -> builder.withChannelShutdownTimeout(Duration.ofSeconds(3600).negated()));
+        Exception ex4 = Assert.assertThrows(IllegalArgumentException.class,
+                () -> builder.withChannelShutdownTimeout(Duration.ofSeconds(3601).negated()));
 
-        Assert.assertEquals("withChannelShutdownTimeout must be greater than 0", ex1.getMessage());
-        Assert.assertEquals("withChannelShutdownTimeout must be greater than 0", ex2.getMessage());
+        Assert.assertEquals("withChannelShutdownTimeout must be greater than 0 and less than 1 hour", ex1.getMessage());
+        Assert.assertEquals("withChannelShutdownTimeout must be greater than 0 and less than 1 hour", ex2.getMessage());
+        Assert.assertEquals("withChannelShutdownTimeout must be greater than 0 and less than 1 hour", ex3.getMessage());
+        Assert.assertEquals("withChannelShutdownTimeout must be greater than 0 and less than 1 hour", ex4.getMessage());
 
-        builder.withChannelShutdownTimeout(Duration.ofHours(1));
-        Assert.assertEquals(Duration.ofSeconds(3600), builder.getChannelShutdownTimeout());
+        builder.withChannelShutdownTimeout(Duration.ofMinutes(10));
+        Assert.assertEquals(Duration.ofSeconds(600), builder.getChannelShutdownTimeout());
     }
 }
