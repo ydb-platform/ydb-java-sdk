@@ -17,10 +17,57 @@ public class BackgroundIdentityTest {
 
     // Wednesday, June 1, 2022 00:00:00 UTC
     private final Instant now = Instant.ofEpochSecond(1654041600);
+    private final AtomicReference<Instant> currentTime = new AtomicReference<>(now);
 
     @Before
     public void init() {
-        Mockito.when(clock.instant()).thenReturn(now);
+        Mockito.when(clock.instant()).thenAnswer(invocation -> currentTime.get());
+        Mockito.when(rpc.getTimeoutSeconds()).thenReturn(10);
+    }
+
+    @Test
+    public void retryFailsTest() {
+        CompletableFuture<BackgroundIdentity.Rpc.Token> req1 = new CompletableFuture<>();
+        CompletableFuture<BackgroundIdentity.Rpc.Token> req2 = new CompletableFuture<>();
+        CompletableFuture<BackgroundIdentity.Rpc.Token> req3 = new CompletableFuture<>();
+        CompletableFuture<BackgroundIdentity.Rpc.Token> req4 = new CompletableFuture<>();
+
+        Mockito.when(rpc.getTokenAsync())
+                .thenReturn(req1)
+                .thenReturn(req2)
+                .thenReturn(req3)
+                .thenReturn(req4);
+
+        BackgroundIdentity identity = new BackgroundIdentity(clock, rpc);
+        req1.complete(new BackgroundIdentity.Rpc.Token("token-1", now.plusSeconds(3600), now.plusMillis(100)));
+        Assert.assertEquals("token-1", identity.getToken());
+
+        currentTime.set(now.plusMillis(101));
+        Assert.assertEquals("token-1", identity.getToken()); // starts the first background refresh
+        req2.completeExceptionally(new RuntimeException("first refresh failed"));
+        Assert.assertEquals("token-1", identity.getToken()); // schedules a retry 450–899 ms later
+        Assert.assertEquals("token-1", identity.getToken()); // repeated reads do not retry immediately
+        Mockito.verify(rpc, Mockito.times(2)).getTokenAsync();
+
+        currentTime.set(now.plusMillis(551)); // minimum delay is 450 ms; the deadline comparison is strict
+        Assert.assertEquals("token-1", identity.getToken());
+        Mockito.verify(rpc, Mockito.times(2)).getTokenAsync();
+
+        currentTime.set(now.plusMillis(1001)); // 900 ms guarantees the first retry deadline has passed
+        Assert.assertEquals("token-1", identity.getToken()); // starts the second refresh
+        req3.completeExceptionally(new RuntimeException("second refresh failed"));
+        Assert.assertEquals("token-1", identity.getToken()); // schedules a 900–1799 ms backoff
+        Mockito.verify(rpc, Mockito.times(3)).getTokenAsync();
+
+        currentTime.set(now.plusMillis(1900)); // 899 ms after failure is below the second backoff minimum
+        Assert.assertEquals("token-1", identity.getToken());
+        Mockito.verify(rpc, Mockito.times(3)).getTokenAsync();
+
+        currentTime.set(now.plusMillis(2801)); // 1800 ms guarantees the second retry deadline has passed
+        Assert.assertEquals("token-1", identity.getToken()); // starts the third refresh
+        req4.complete(new BackgroundIdentity.Rpc.Token("token-2", now.plusSeconds(7200), now.plusMillis(5000)));
+        Assert.assertEquals("token-2", identity.getToken());
+        Mockito.verify(rpc, Mockito.times(4)).getTokenAsync();
     }
 
     @Test
