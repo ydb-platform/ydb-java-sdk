@@ -361,8 +361,8 @@ public class GrpcTransportBuilder {
     }
 
     public GrpcTransportBuilder withChannelShutdownTimeout(Duration timeout) {
-        Preconditions.checkArgument(!timeout.isNegative() && !timeout.isZero(),
-                "withChannelShutdownTimeout must be greater than 0");
+        Preconditions.checkArgument(timeout.compareTo(Duration.ofHours(1)) < 1 && !timeout.isNegative()
+                && !timeout.isZero(), "withChannelShutdownTimeout must be greater than 0 and less than 1 hour");
         this.channelShutdownTimeout = timeout;
         return this;
     }

@@ -38,6 +38,7 @@ public class GrpcChannelPoolTest {
     }
 
     @After
+    @SuppressWarnings("deprecation")
     public void tearDown() {
         YdbSchedulerFactory.shutdownScheduler(scheduler);
     }
