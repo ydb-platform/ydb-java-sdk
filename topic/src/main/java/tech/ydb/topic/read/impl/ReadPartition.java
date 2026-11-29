@@ -16,6 +16,7 @@ import tech.ydb.topic.read.PartitionSession;
 import tech.ydb.topic.read.events.CommitOffsetAcknowledgementEvent;
 import tech.ydb.topic.read.impl.events.CommitOffsetAcknowledgementEventImpl;
 import tech.ydb.topic.read.impl.events.DataReceivedEventImpl;
+import tech.ydb.topic.read.impl.events.PartitionControl;
 import tech.ydb.topic.read.impl.events.PartitionSessionClosedEventImpl;
 import tech.ydb.topic.read.impl.events.PartitionSessionEndedEventImpl;
 import tech.ydb.topic.read.impl.events.StartPartitionSessionEventImpl;
@@ -25,7 +26,7 @@ import tech.ydb.topic.settings.StartPartitionSessionSettings;
 /**
  * @author Nikolay Perfilov
  */
-public class ReadPartition implements ReadSession.PartitionControl {
+public class ReadPartition implements PartitionControl {
     private static final Logger logger = LoggerFactory.getLogger(ReadPartition.class);
 
     private enum State {
@@ -52,6 +53,7 @@ public class ReadPartition implements ReadSession.PartitionControl {
     private final ReaderMetrics metrics;
     private final Executor dataExecutor;
     private final Executor controlExecutor;
+    private final ReadSession.Handler handler;
 
     private final ReadPartitionCommitter committer;
     private final ReadPartitionDecoder decoder;
@@ -67,15 +69,15 @@ public class ReadPartition implements ReadSession.PartitionControl {
         this.session = session;
         this.partition = partition;
 
+        this.handler = session.getHandler();
         ReadConfig config = session.getConfig();
-        MessageDecoder sessionDecoder = session.getDecoder();
-
         this.metrics = config.getMetrics();
         this.dataExecutor = new SerialExecutor(config.getDataExecutor());
         this.controlExecutor = config.getControlExecutor();
 
-        this.committer = new ReadPartitionCommitter(traceID, session, partition, lastCommittedOffset);
-        this.decoder = new ReadPartitionDecoder(traceID, sessionDecoder, partition, committer, this::sendDataToReaders);
+        this.committer = new ReadPartitionCommitter(traceID, session, this, lastCommittedOffset);
+        this.decoder = new ReadPartitionDecoder(traceID, session.getDecoder(), partition, committer,
+                this::sendDataToReaders);
         this.queue = new ReadPartitionQueue(traceID, decoder, config.getMaxBatchSize(), lastCommittedOffset);
 
         logger.info("[{}] started for {}", traceID, partition);
@@ -86,14 +88,23 @@ public class ReadPartition implements ReadSession.PartitionControl {
         return State.IS_ACTIVE.contains(state.get());
     }
 
+    @Override
     public PartitionSession getPartition() {
         return partition;
     }
 
     @Override
-    public void confirmRangeProcessed(OffsetsRange range) {
+    public void confirmProcessedRange(OffsetsRange range) {
         decoder.releaseRange(range);
         session.getBufferManager().releaseRange(partition.getId(), range);
+        sendDataToReaders();
+    }
+
+    public void confirmProcessedRanges(List<OffsetsRange> ranges) {
+        for (OffsetsRange range: ranges) {
+            decoder.releaseRange(range);
+            session.getBufferManager().releaseRange(partition.getId(), range);
+        }
         sendDataToReaders();
     }
 
@@ -140,7 +151,7 @@ public class ReadPartition implements ReadSession.PartitionControl {
     private void sendCommitOffsetAck() {
         CommitOffsetAcknowledgementEvent event = commitOffsetAck.getAndSet(null);
         if (event != null) {
-            session.getHandler().onCommitAck(event);
+            handler.onCommitAck(event);
         }
     }
 
@@ -157,14 +168,14 @@ public class ReadPartition implements ReadSession.PartitionControl {
                     break;
                 }
 
-                DataReceivedEventImpl event = new DataReceivedEventImpl(partition, committer, list);
+                DataReceivedEventImpl event = new DataReceivedEventImpl(this, committer, list);
 
                 int messagesCount = event.getMessages().size();
                 long offsetStart = event.getMessages().get(0).getOffset();
                 long offsetEnd = event.getMessages().get(event.getMessages().size() - 1).getOffset();
                 logger.debug("[{}] onData with {} message(s) (offsets {}-{}) is about to be called...",
                         traceID, messagesCount, offsetStart, offsetEnd);
-                session.getHandler().onData(this, event);
+                handler.onData(event);
                 logger.debug("[{}] onData with {} message(s) (offsets {}-{}) successfully finished",
                         traceID, messagesCount, offsetStart, offsetEnd);
 
@@ -176,7 +187,7 @@ public class ReadPartition implements ReadSession.PartitionControl {
                 if (event != null) {
                     logger.info("[{}] has finished processing and unpaused child partitions {}", traceID,
                             event.getChildsString());
-                    session.getHandler().onPartitionEnded(event);
+                    handler.onPartitionEnded(event);
                     session.releaseLocks(partition, event.getChilds());
                 }
             }
@@ -189,6 +200,7 @@ public class ReadPartition implements ReadSession.PartitionControl {
             return;
         }
 
+        metrics.removeSource(queue);
         session.getBufferManager().releasePartition(partition.getId());
         decoder.close();
         committer.close();
@@ -202,7 +214,7 @@ public class ReadPartition implements ReadSession.PartitionControl {
         if (old != State.STOPPED && old != State.CREATED) {
             PartitionSessionClosedEventImpl closedEvent = new PartitionSessionClosedEventImpl(partition);
             // partition close event doesn't use partition's executors
-            controlExecutor.execute(() -> session.getHandler().onPartitionClosed(closedEvent));
+            controlExecutor.execute(() -> handler.onPartitionClosed(closedEvent));
         }
     }
 
@@ -210,12 +222,13 @@ public class ReadPartition implements ReadSession.PartitionControl {
         logger.info("[{}] got StartPartitionSessionRequest with committed offset {} and partition offsets {}",
                 traceID, committed, offsets);
 
+        metrics.addSource(queue);
         committer.updateCommittedOffset(committed);
         queue.updateLastReadOffset(committed);
         // partition start event doesn't use partition's executors
         controlExecutor.execute(() -> {
             if (state.compareAndSet(State.CREATED, State.INITED)) {
-                session.getHandler().onPartitionStarted(new StartEvent(committed, offsets));
+                handler.onPartitionStarted(new StartEvent(committed, offsets));
                 return;
             }
             logger.info("[{}] skipped start confirmation event because is already {}", traceID, state.get());
@@ -239,11 +252,11 @@ public class ReadPartition implements ReadSession.PartitionControl {
 
                 // partition close event doesn't use partition's executors
                 PartitionSessionClosedEventImpl event = new PartitionSessionClosedEventImpl(partition);
-                session.getConfig().getControlExecutor().execute(() -> session.getHandler().onPartitionClosed(event));
+                controlExecutor.execute(() -> handler.onPartitionClosed(event));
                 return;
             }
             if (state.compareAndSet(State.STARTED, State.PRE_STOPPED)) {
-                session.getHandler().onPartitionStopped(new StopEvent(committed));
+                handler.onPartitionStopped(new StopEvent(committed));
                 return;
             }
             logger.warn("[{}] skipped onStop because the partition session is already {}", traceID, state.get());

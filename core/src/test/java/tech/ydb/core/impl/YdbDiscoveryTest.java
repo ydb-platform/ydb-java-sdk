@@ -6,6 +6,8 @@ import java.time.ZoneId;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import io.grpc.ConnectivityState;
 import io.grpc.ManagedChannel;
@@ -20,6 +22,7 @@ import tech.ydb.core.grpc.GrpcTransport;
 import tech.ydb.core.impl.auth.AuthCallOptions;
 import tech.ydb.core.impl.pool.EndpointRecord;
 import tech.ydb.core.impl.pool.ManagedChannelFactory;
+import tech.ydb.core.impl.pool.Piles;
 import tech.ydb.proto.discovery.v1.DiscoveryServiceGrpc;
 
 
@@ -179,6 +182,45 @@ public class YdbDiscoveryTest {
     }
 
     @Test
+    public void readyOnlyAfterEndpointsAreHandledTest() throws InterruptedException {
+        Mockito.when(channel.newCall(Mockito.eq(DiscoveryServiceGrpc.getListEndpointsMethod()), Mockito.any()))
+                .thenReturn(MockedCall.discovery("self", new EndpointRecord("localhost", 12340)));
+
+        CountDownLatch handlingStarted = new CountDownLatch(1);
+        CountDownLatch handlingAllowed = new CountDownLatch(1);
+        TestHandler handler = new TestHandler() {
+            @Override
+            public CompletableFuture<Boolean> handleEndpoints(List<EndpointRecord> endpoints, Piles piles,
+                    String selfLocation) {
+                try {
+                    handlingStarted.countDown();
+                    Assert.assertTrue(handlingAllowed.await(1, TimeUnit.SECONDS));
+                    return CompletableFuture.completedFuture(Boolean.TRUE);
+                } catch (InterruptedException ex) {
+                    throw new AssertionError("interrupted", ex);
+                }
+            }
+        };
+
+        YdbDiscovery discovery = new YdbDiscovery(handler, scheduler, "/ready", Duration.ofMillis(100));
+        discovery.start();
+
+        // the first discovery is blocked in the endpoints handling
+        CompletableFuture<MockedScheduler> firstDiscovery = CompletableFuture.supplyAsync(scheduler::runNextTask);
+        Assert.assertTrue(handlingStarted.await(1, TimeUnit.SECONDS));
+
+        // endpoints are not applied yet, so discovery must not be ready and waiting must not be blocked
+        IllegalStateException ex = Assert.assertThrows(IllegalStateException.class, () -> discovery.waitReady(50));
+        Assert.assertEquals("Discovery is not ready", ex.getMessage());
+
+        handlingAllowed.countDown();
+        firstDiscovery.join();
+
+        discovery.waitReady(100);
+        discovery.stop();
+    }
+
+    @Test
     public void failedDiscoveryTest() {
         Mockito.when(channel.newCall(Mockito.eq(DiscoveryServiceGrpc.getListEndpointsMethod()), Mockito.any()))
                 .thenReturn(MockedCall.unavailable())
@@ -246,6 +288,7 @@ public class YdbDiscoveryTest {
 
     private class TestHandler implements YdbDiscovery.Handler {
         private volatile boolean force = false;
+        private List<EndpointRecord> endpoints;
 
         @Override
         public Instant instant() {
@@ -265,7 +308,8 @@ public class YdbDiscoveryTest {
         }
 
         @Override
-        public CompletableFuture<Boolean> handleEndpoints(List<EndpointRecord> endpoints, String selfLocation) {
+        public CompletableFuture<Boolean> handleEndpoints(List<EndpointRecord> endpoints, Piles piles, String selfLoc) {
+            this.endpoints = endpoints;
             return CompletableFuture.completedFuture(Boolean.TRUE);
         }
     }

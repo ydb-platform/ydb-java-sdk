@@ -57,10 +57,12 @@ public class WriterImpl {
     public WriterImpl(TopicRpc topicRpc, WriteStreamFactory factory, WriterSettings settings,
             Executor compressionExecutor, @Nonnull CodecRegistry codecRegistry) {
         this.debugId = DebugTools.createDebugId(settings.getLogPrefix());
-        this.stream = new WriteSession(debugId, factory, settings, topicRpc.getScheduler(), new ListenerImpl());
-        this.writeQueue = new WriterQueue(debugId, settings, codecRegistry, compressionExecutor, sendTask);
+
+        WriteConfig config = new WriteConfig(codecRegistry, compressionExecutor, settings);
         Observability.reportMetricsUsage(settings.getMeter());
 
+        this.stream = new WriteSession(debugId, factory, settings, topicRpc.getScheduler(), new ListenerImpl(config));
+        this.writeQueue = new WriterQueue(debugId, config, sendTask);
         logger.info("Writer with id {} created for topic \"{}\" with producerId \"{}\" and messageGroupId \"{}\"",
                 debugId, settings.getTopicPath(), settings.getProducerId(), settings.getMessageGroupId());
     }
@@ -172,6 +174,12 @@ public class WriterImpl {
     }
 
     private class ListenerImpl implements WriteSession.Listener {
+        private final WriterMetrics metrics;
+
+        ListenerImpl(WriteConfig config) {
+            this.metrics = config.getMetrics();
+        }
+
         @Override
         public void onStart(long lastSeqNo, String sessionId) {
             // resend all sent messages in writing queue
@@ -185,6 +193,7 @@ public class WriterImpl {
         @Override
         public void onStop(Status status) {
             isReady = false;
+            metrics.reportSessionError(status, true);
         }
 
         @Override
@@ -194,7 +203,9 @@ public class WriterImpl {
 
         @Override
         public void onClose(Status status) {
-            isClosed.set(true);
+            if (isClosed.compareAndSet(false, true)) {
+                metrics.reportSessionError(status, false);
+            }
             isReady = false;
             initFuture.completeExceptionally(new UnexpectedResultException("Cannot init write session", status));
             shutdownFuture.complete(status);

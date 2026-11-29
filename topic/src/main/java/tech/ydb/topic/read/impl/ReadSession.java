@@ -25,11 +25,11 @@ import tech.ydb.topic.description.OffsetsRange;
 import tech.ydb.topic.impl.TopicStreamBase;
 import tech.ydb.topic.read.PartitionSession;
 import tech.ydb.topic.read.events.CommitOffsetAcknowledgementEvent;
-import tech.ydb.topic.read.events.DataReceivedEvent;
 import tech.ydb.topic.read.events.PartitionSessionClosedEvent;
 import tech.ydb.topic.read.events.PartitionSessionEndedEvent;
 import tech.ydb.topic.read.events.StartPartitionSessionEvent;
 import tech.ydb.topic.read.events.StopPartitionSessionEvent;
+import tech.ydb.topic.read.impl.events.DataReceivedEventImpl;
 
 /**
  *
@@ -38,18 +38,13 @@ import tech.ydb.topic.read.events.StopPartitionSessionEvent;
 public class ReadSession extends TopicStreamBase<FromServer, FromClient> {
     private static final Logger logger = LoggerFactory.getLogger(ReadSession.class);
 
-    public interface PartitionControl {
-        boolean isActive();
-        void confirmRangeProcessed(OffsetsRange range);
-    }
-
     public interface Handler {
         void onPartitionStarted(StartPartitionSessionEvent event);
         void onPartitionStopped(StopPartitionSessionEvent event);
         void onPartitionClosed(PartitionSessionClosedEvent event);
         void onPartitionEnded(PartitionSessionEndedEvent event);
 
-        void onData(PartitionControl control, DataReceivedEvent event);
+        void onData(DataReceivedEventImpl event);
 
         void onCommitAck(CommitOffsetAcknowledgementEvent event);
     }
@@ -58,6 +53,7 @@ public class ReadSession extends TopicStreamBase<FromServer, FromClient> {
     private final ReadConfig config;
     private final MessageDecoder decoder;
     private final BufferManager bufferManager;
+    private final ReaderMetrics metrics;
     private final Handler handler;
 
     private final Map<Long, ReadPartition> partitions = new ConcurrentHashMap<>();
@@ -71,6 +67,7 @@ public class ReadSession extends TopicStreamBase<FromServer, FromClient> {
         this.config = config;
         this.decoder = new MessageDecoder(config);
         this.bufferManager = new BufferManager(id, config.getMaxMemoryUsageBytes(), new ReadRequest());
+        this.metrics = config.getMetrics();
         this.handler = handler;
     }
 
@@ -101,13 +98,13 @@ public class ReadSession extends TopicStreamBase<FromServer, FromClient> {
         return handler;
     }
 
-    public void closeAll() {
+    @Override
+    protected void preDestroy() {
         isClosed = true;
         decoder.stop();
         locks.clear();
         partitions.values().forEach(ReadPartition::close);
         partitions.clear();
-        config.getMetrics().unregister();
     }
 
     public boolean commitOffsets(PartitionSession session, List<OffsetsRange> rangesToCommit) {
@@ -128,6 +125,10 @@ public class ReadSession extends TopicStreamBase<FromServer, FromClient> {
                         .build())
                 .build();
 
+        for (OffsetsRange range : rangesToCommit) {
+            metrics.reportCommitQueued(session.getId(), range.getEnd(),
+                    range.getEnd() - range.getStart(), session.getPath());
+        }
         send(FromClient.newBuilder().setCommitOffsetRequest(req).build());
         return true;
     }
@@ -145,6 +146,7 @@ public class ReadSession extends TopicStreamBase<FromServer, FromClient> {
         }
         if (commitTo != null) {
             resp.setCommitOffset(commitTo);
+            metrics.updateCommittedOffset(ps.getId(), commitTo);
         }
 
         send(YdbTopic.StreamReadMessage.FromClient.newBuilder().setStartPartitionSessionResponse(resp.build()).build());
@@ -164,6 +166,7 @@ public class ReadSession extends TopicStreamBase<FromServer, FromClient> {
 
         ReadPartition partition = partitions.remove(ps.getId());
         if (partition != null) {
+            metrics.removePartition(ps.getId());
             partition.close();
         }
     }
@@ -189,7 +192,7 @@ public class ReadSession extends TopicStreamBase<FromServer, FromClient> {
 
     public void onInit(YdbTopic.StreamReadMessage.InitResponse response) {
         bufferManager.init(response.getSessionId());
-        config.getMetrics().register(partitions::size, bufferManager::getCreditBalanceBytes);
+        metrics.register(bufferManager::getCreditBalanceBytes);
     }
 
     public void onStartPartition(YdbTopic.StreamReadMessage.StartPartitionSessionRequest req) {
@@ -213,6 +216,12 @@ public class ReadSession extends TopicStreamBase<FromServer, FromClient> {
             return;
         }
 
+        if (isClosed) {
+            preDestroy();
+            return;
+        }
+
+        metrics.addPartition(psid, committed, ps.getPath());
         partition.start(committed, offsets);
         TopicPartition lockKey = new TopicPartition(ps);
         if (locks.computeIfPresent(lockKey, (key, lock) -> lock.bind(partition)) != null) {
@@ -251,6 +260,7 @@ public class ReadSession extends TopicStreamBase<FromServer, FromClient> {
         }
 
         logger.info("[{}] Received force StopPartitionSessionRequest for {} ", debugId, partition.getPartition());
+        metrics.removePartition(psid);
         partition.close();
     }
 
@@ -259,6 +269,7 @@ public class ReadSession extends TopicStreamBase<FromServer, FromClient> {
         long psid = request.getPartitionSessionId();
         ReadPartition partition = partitions.get(psid);
         if (partition != null) {
+            metrics.updateCommittedOffset(psid, committedOffset);
             partition.stop(committedOffset);
             return;
         }
@@ -272,7 +283,7 @@ public class ReadSession extends TopicStreamBase<FromServer, FromClient> {
 
     public void onRead(YdbTopic.StreamReadMessage.ReadResponse response) {
         logger.debug("[{}] Received ReadResponse of {} bytes", debugId, response.getBytesSize());
-        config.getMetrics().reportReceivedBytes(response.getBytesSize());
+        metrics.reportReceivedBytes(response.getBytesSize());
         bufferManager.allocate(response.getBytesSize(), response.getPartitionDataList());
 
         for (YdbTopic.StreamReadMessage.ReadResponse.PartitionData data: response.getPartitionDataList()) {
@@ -299,6 +310,8 @@ public class ReadSession extends TopicStreamBase<FromServer, FromClient> {
                 continue;
             }
 
+            metrics.reportCommitAcknowledged(offset.getPartitionSessionId(),
+                    offset.getCommittedOffset(), partition.getPartition().getPath());
             partition.confirmCommittedOffset(offset.getCommittedOffset());
         }
     }
