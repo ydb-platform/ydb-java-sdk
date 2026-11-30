@@ -161,20 +161,6 @@ public class OpenTelemetryMeterTest {
     }
 
     @Test
-    public void explicitBucketsFallBackToLegacyHistogramOverride() {
-        double[] observed = new double[1];
-        Meter legacy = new Meter() {
-            @Override
-            public DoubleHistogram createHistogram(String name, String unit, String description) {
-                return (value, attrs) -> observed[0] = value;
-            }
-        };
-
-        legacy.createHistogram("ydb.test.legacy", "{attempt}", null, Arrays.asList(1d, 2d)).record(3d);
-        Assert.assertEquals(3d, observed[0], 0);
-    }
-
-    @Test
     public void emptyAttributesAreSupported() {
         LongCounter counter = meter.createCounter("ydb.test.noattrs", null, null);
         counter.add(1L);

@@ -37,11 +37,10 @@ public interface Meter {
     }
 
     /**
-     * Creates a histogram with recommended explicit bucket boundaries. Backends without bucket support fall back
-     * to {@link #createHistogram(String, String, String)}.
+     * Creates a histogram with recommended explicit bucket boundaries.
      */
     default DoubleHistogram createHistogram(String name, String unit, String description, List<Double> buckets) {
-        return createHistogram(name, unit, description);
+        return DoubleHistogram.NOOP;
     }
 
     /**
