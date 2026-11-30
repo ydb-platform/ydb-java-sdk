@@ -1,7 +1,6 @@
 package tech.ydb.topic.write.impl;
 
 import java.util.Arrays;
-import java.util.List;
 import java.util.function.LongSupplier;
 
 import tech.ydb.core.Status;
@@ -18,7 +17,6 @@ import tech.ydb.proto.topic.YdbTopic;
  */
 final class WriterMetrics {
     private static final String MESSAGE_UNIT = "{message}";
-    private static final List<Double> DURATION_BUCKETS = Arrays.asList(0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1d, 5d, 10d);
 
     private final LongCounter sendingMessages;
     private final LongCounter sendingBytes;
@@ -47,13 +45,13 @@ final class WriterMetrics {
         this.sessionErrors = meter.createCounter("ydb.topic.writer.session.errors", "{error}",
                 "The number of writer stream session errors by retry decision.");
         this.messageAckDuration = meter.createHistogram("ydb.topic.writer.message.ack.duration", "s",
-                "Time from first sending a message to the server to its acknowledgement.", DURATION_BUCKETS);
+                "Time from first sending a message to the server to its acknowledgement.");
         this.bufferWaitDuration = meter.createHistogram("ydb.topic.writer.buffer.wait.duration", "s",
-                "Time waiting for buffer capacity before a message is accepted.", DURATION_BUCKETS);
+                "Time waiting for buffer capacity before a message is accepted.");
         this.compressionDuration = meter.createHistogram("ydb.topic.writer.compression.duration", "s",
-                "The time spent compressing a message, excluding queueing.", DURATION_BUCKETS);
+                "The time spent compressing a message, excluding queueing.");
         this.processingDuration = meter.createHistogram("ydb.topic.writer.message.processing.duration", "s",
-                "The time from buffer acceptance until a message is ready for sending.", DURATION_BUCKETS);
+                "The time from buffer acceptance until a message is ready for sending.");
         this.commonAttributes = writerName == null
                 ? new Attr[0]
                 : new Attr[]{Attr.of("topic", topic), Attr.of("writer.name", writerName)};

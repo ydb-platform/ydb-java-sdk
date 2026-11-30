@@ -1,6 +1,5 @@
 * Core: added opt-in PRIMARY/PROMOTED Bridge pile preference with synchronized-pile fallback
-* Core: added explicit bucket boundaries support to Meter histograms
-* Table/Query/Topic: set OpenTelemetry latency bucket boundaries for session create time and topic duration histograms
+* Core: OpenTelemetryMeter histograms use OpenTelemetry database latency bucket boundaries by default
 
 ## 2.5.0 ##
 * Core: upgraded to grpc-java v1.82.4

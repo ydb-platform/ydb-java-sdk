@@ -1,5 +1,6 @@
 package tech.ydb.core.metrics;
 
+import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Consumer;
@@ -22,6 +23,7 @@ import io.opentelemetry.api.metrics.ObservableLongGauge;
 @ExperimentalApi("YDB Meter is experimental and API may change without notice")
 public final class OpenTelemetryMeter implements Meter {
     private static final String DEFAULT_SCOPE = "tech.ydb.sdk";
+    private static final List<Double> LATENCY_BUCKETS = Arrays.asList(0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1d, 5d, 10d);
 
     private final io.opentelemetry.api.metrics.Meter meter;
 
@@ -53,26 +55,14 @@ public final class OpenTelemetryMeter implements Meter {
 
     @Override
     public DoubleHistogram createHistogram(String name, String unit, String description) {
-        return buildHistogram(histogramBuilder(name, unit, description));
-    }
-
-    @Override
-    public DoubleHistogram createHistogram(String name, String unit, String description, List<Double> buckets) {
-        return buildHistogram(histogramBuilder(name, unit, description).setExplicitBucketBoundariesAdvice(buckets));
-    }
-
-    private DoubleHistogramBuilder histogramBuilder(String name, String unit, String description) {
-        DoubleHistogramBuilder builder = meter.histogramBuilder(name);
+        DoubleHistogramBuilder builder = meter.histogramBuilder(name)
+                .setExplicitBucketBoundariesAdvice(LATENCY_BUCKETS);
         if (unit != null) {
             builder.setUnit(unit);
         }
         if (description != null) {
             builder.setDescription(description);
         }
-        return builder;
-    }
-
-    private static DoubleHistogram buildHistogram(DoubleHistogramBuilder builder) {
         io.opentelemetry.api.metrics.DoubleHistogram histogram = builder.build();
         return (value, attrs) -> histogram.record(value, attributesOf(attrs));
     }

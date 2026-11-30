@@ -76,14 +76,12 @@ public class OpenTelemetryMeterTest {
     }
 
     @Test
-    public void histogramUsesExplicitBuckets() {
-        DoubleHistogram histogram = meter.createHistogram("ydb.test.buckets", "{attempt}", "test buckets",
-                Arrays.asList(1d, 2d, 5d));
-        histogram.record(3d);
+    public void histogramUsesLatencyBucketsByDefault() {
+        meter.createHistogram("ydb.test.latency", "s", "test latency").record(0.02d);
 
-        HistogramPointData point = single("ydb.test.buckets").getHistogramData().getPoints().iterator().next();
-        Assert.assertEquals(Arrays.asList(1d, 2d, 5d), point.getBoundaries());
-        Assert.assertEquals(Arrays.asList(0L, 0L, 1L, 0L), point.getCounts());
+        HistogramPointData point = single("ydb.test.latency").getHistogramData().getPoints().iterator().next();
+        Assert.assertEquals(Arrays.asList(0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1d, 5d, 10d), point.getBoundaries());
+        Assert.assertEquals(Arrays.asList(0L, 0L, 0L, 1L, 0L, 0L, 0L, 0L, 0L, 0L), point.getCounts());
     }
 
     @Test
