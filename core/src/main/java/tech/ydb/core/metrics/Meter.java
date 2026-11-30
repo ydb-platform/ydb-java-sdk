@@ -1,6 +1,7 @@
 package tech.ydb.core.metrics;
 
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.function.Consumer;
 
@@ -14,16 +15,24 @@ import io.grpc.ExperimentalApi;
 public interface Meter {
     Meter NOOP = new Meter() { };
 
+    /**
+     * Latency bucket boundaries in seconds recommended by the OpenTelemetry database semantic conventions for
+     * {@code db.client.operation.duration}:
+     * <a href="https://opentelemetry.io/docs/specs/semconv/db/database-metrics/">Semantic conventions for database
+     * client metrics</a>.
+     */
+    List<Double> LATENCY_BUCKETS = Collections.unmodifiableList(
+            Arrays.asList(0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1d, 5d, 10d));
+
     default LongCounter createCounter(String name, String unit, String description) {
         return LongCounter.NOOP;
     }
 
     /**
-     * Creates a histogram of durations in seconds with the OpenTelemetry database semantic conventions latency
-     * bucket boundaries {@code [0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1, 5, 10]}.
+     * Creates a histogram of durations in seconds with the {@link #LATENCY_BUCKETS} bucket boundaries.
      */
     default DoubleHistogram createHistogram(String name, String unit, String description) {
-        return createHistogram(name, unit, description, Arrays.asList(0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1d, 5d, 10d));
+        return createHistogram(name, unit, description, LATENCY_BUCKETS);
     }
 
     /**
