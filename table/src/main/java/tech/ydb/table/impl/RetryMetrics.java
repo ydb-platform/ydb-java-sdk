@@ -2,6 +2,7 @@ package tech.ydb.table.impl;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import javax.annotation.Nullable;
@@ -39,6 +40,7 @@ public final class RetryMetrics {
     public final class Operation {
         private final long startNanos = System.nanoTime();
         private final AtomicInteger attemptCount = new AtomicInteger();
+        private final AtomicBoolean finished = new AtomicBoolean();
         private final Attr[] attrs;
 
         private Operation(@Nullable String operationName) {
@@ -52,6 +54,9 @@ public final class RetryMetrics {
         }
 
         public void finish() {
+            if (!finished.compareAndSet(false, true)) {
+                return;
+            }
             duration.record((System.nanoTime() - startNanos) / NANOS_IN_SECOND, attrs);
             attempts.record(attemptCount.get(), attrs);
         }

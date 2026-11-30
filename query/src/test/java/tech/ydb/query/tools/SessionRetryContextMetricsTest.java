@@ -29,6 +29,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockingDetails;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
@@ -98,6 +99,21 @@ public class SessionRetryContextMetricsTest {
                 session -> CompletableFuture.completedFuture(Status.of(StatusCode.SCHEME_ERROR))).join();
 
         Assert.assertEquals(StatusCode.SCHEME_ERROR, status.getCode());
+        verify(attempts).record(eq(1d), argThat(myOp));
+        verify(duration).record(anyDouble(), argThat(myOp));
+        verifyNoMoreInteractions(attempts, duration);
+    }
+
+    @Test
+    public void metricsAreRecordedBeforeUserCallbacks() {
+        CompletableFuture<Status> response = new CompletableFuture<>();
+        AtomicInteger recordedBeforeCallback = new AtomicInteger(-1);
+        retryContext().supplyStatus("MyOp", session -> response)
+                .thenRun(() -> recordedBeforeCallback.set(mockingDetails(duration).getInvocations().size()));
+
+        response.complete(Status.SUCCESS);
+
+        Assert.assertEquals(1, recordedBeforeCallback.get());
         verify(attempts).record(eq(1d), argThat(myOp));
         verify(duration).record(anyDouble(), argThat(myOp));
         verifyNoMoreInteractions(attempts, duration);
