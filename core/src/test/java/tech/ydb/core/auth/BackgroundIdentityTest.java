@@ -71,6 +71,30 @@ public class BackgroundIdentityTest {
     }
 
     @Test
+    public void retryDelayStartsFromFailureTest() {
+        CompletableFuture<BackgroundIdentity.Rpc.Token> req1 = new CompletableFuture<>();
+        CompletableFuture<BackgroundIdentity.Rpc.Token> req2 = new CompletableFuture<>();
+        CompletableFuture<BackgroundIdentity.Rpc.Token> req3 = new CompletableFuture<>();
+
+        Mockito.when(rpc.getTokenAsync())
+                .thenReturn(req1)
+                .thenReturn(req2)
+                .thenReturn(req3);
+
+        BackgroundIdentity identity = new BackgroundIdentity(clock, rpc);
+        req1.complete(new BackgroundIdentity.Rpc.Token("token-1", now.plusSeconds(3600), now.plusMillis(100)));
+        Assert.assertEquals("token-1", identity.getToken());
+
+        currentTime.set(now.plusMillis(101));
+        Assert.assertEquals("token-1", identity.getToken()); // starts the first background refresh
+        req2.completeExceptionally(new RuntimeException("first refresh failed"));
+
+        currentTime.set(now.plusMillis(1101)); // the first retry delay (450-899 ms) has passed since the failure
+        Assert.assertEquals("token-1", identity.getToken()); // starts the retry immediately
+        Mockito.verify(rpc, Mockito.times(3)).getTokenAsync();
+    }
+
+    @Test(timeout = 30_000)
     public void interruptedGetTokenDoesNotBreakIdentity() throws InterruptedException {
         CompletableFuture<BackgroundIdentity.Rpc.Token> f1 = new CompletableFuture<>();
         Mockito.when(rpc.getTokenAsync()).thenReturn(f1);
