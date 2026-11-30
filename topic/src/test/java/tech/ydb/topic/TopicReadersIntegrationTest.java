@@ -678,6 +678,9 @@ public class TopicReadersIntegrationTest {
         ReadEventHandler handler = new ReadEventHandler() {
             @Override
             public void onStartPartitionSession(StartPartitionSessionEvent event) {
+                // partitions may come back to reader1 after reader2 and reader3 are closed
+                int pid = (int) event.getPartitionSession().getPartitionId();
+                offsets[pid].set(event.getCommittedOffset());
                 event.confirm();
                 partitions.countDown();
             }
