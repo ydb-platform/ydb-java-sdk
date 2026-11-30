@@ -29,17 +29,19 @@ public interface Meter {
     }
 
     /**
-     * Creates a histogram of durations in seconds with the {@link #LATENCY_BUCKETS} bucket boundaries.
+     * Creates a histogram of durations in seconds. {@link OpenTelemetryMeter} uses the {@link #LATENCY_BUCKETS}
+     * bucket boundaries.
      */
     default DoubleHistogram createHistogram(String name, String unit, String description) {
-        return createHistogram(name, unit, description, LATENCY_BUCKETS);
+        return DoubleHistogram.NOOP;
     }
 
     /**
-     * Creates a histogram with recommended explicit bucket boundaries.
+     * Creates a histogram with recommended explicit bucket boundaries. Backends without bucket support fall back
+     * to {@link #createHistogram(String, String, String)}.
      */
     default DoubleHistogram createHistogram(String name, String unit, String description, List<Double> buckets) {
-        return DoubleHistogram.NOOP;
+        return createHistogram(name, unit, description);
     }
 
     /**

@@ -52,6 +52,11 @@ public final class OpenTelemetryMeter implements Meter {
     }
 
     @Override
+    public DoubleHistogram createHistogram(String name, String unit, String description) {
+        return createHistogram(name, unit, description, LATENCY_BUCKETS);
+    }
+
+    @Override
     public DoubleHistogram createHistogram(String name, String unit, String description, List<Double> buckets) {
         DoubleHistogramBuilder builder = meter.histogramBuilder(name).setExplicitBucketBoundariesAdvice(buckets);
         if (unit != null) {
