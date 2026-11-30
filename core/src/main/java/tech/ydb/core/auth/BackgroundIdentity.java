@@ -168,7 +168,10 @@ public class BackgroundIdentity implements tech.ydb.auth.AuthIdentity {
                 if (nextToken != null) {
                     future.complete(new LoggedInState(nextToken));
                 } else {
-                    future.completeExceptionally(th);
+                    // retry background login after a delay counted from the failure moment,
+                    // every getToken() would retry it immediately otherwise
+                    Instant nextUpdateAt = nextRetry(clock.instant(), retryNumber);
+                    future.complete(new LoggedInState(token, nextUpdateAt, retryNumber + 1));
                 }
             });
         }
@@ -180,19 +183,8 @@ public class BackgroundIdentity implements tech.ydb.auth.AuthIdentity {
 
         @Override
         public State validate(Instant now) {
-            if (future.isCompletedExceptionally()) {
-                if (now.isAfter(token.expiredAt())) {
-                    // If token had already expired, switch to sync mode and wait for finishing
-                    return updateState(this, new SyncLogin()).validate(now);
-                }
-
-                // else retry background login after a delay, every getToken() would retry it immediately otherwise
-                Instant nextUpdateAt = nextRetry(now, retryNumber);
-                return updateState(this, new LoggedInState(token, nextUpdateAt, retryNumber + 1));
-            }
-
             if (future.isDone()) {
-                return updateState(this, future.join());
+                return updateState(this, future.join()).validate(now);
             }
 
             return this;
