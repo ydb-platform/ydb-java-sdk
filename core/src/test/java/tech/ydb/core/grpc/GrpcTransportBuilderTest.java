@@ -64,16 +64,19 @@ public class GrpcTransportBuilderTest {
         Exception ex2 = Assert.assertThrows(IllegalArgumentException.class,
                 () -> builder.withChannelShutdownTimeout(Duration.ofSeconds(5).negated()));
         Exception ex3 = Assert.assertThrows(IllegalArgumentException.class,
-                () -> builder.withChannelShutdownTimeout(Duration.ofSeconds(3600).negated()));
+                () -> builder.withChannelShutdownTimeout(Duration.ofHours(1).plusNanos(1)));
         Exception ex4 = Assert.assertThrows(IllegalArgumentException.class,
-                () -> builder.withChannelShutdownTimeout(Duration.ofSeconds(3601).negated()));
+                () -> builder.withChannelShutdownTimeout(Duration.ofMillis(Long.MAX_VALUE)));
 
-        Assert.assertEquals("withChannelShutdownTimeout must be greater than 0 and less than 1 hour", ex1.getMessage());
-        Assert.assertEquals("withChannelShutdownTimeout must be greater than 0 and less than 1 hour", ex2.getMessage());
-        Assert.assertEquals("withChannelShutdownTimeout must be greater than 0 and less than 1 hour", ex3.getMessage());
-        Assert.assertEquals("withChannelShutdownTimeout must be greater than 0 and less than 1 hour", ex4.getMessage());
+        Assert.assertEquals("withChannelShutdownTimeout must be greater than 0 and at most 1 hour", ex1.getMessage());
+        Assert.assertEquals("withChannelShutdownTimeout must be greater than 0 and at most 1 hour", ex2.getMessage());
+        Assert.assertEquals("withChannelShutdownTimeout must be greater than 0 and at most 1 hour", ex3.getMessage());
+        Assert.assertEquals("withChannelShutdownTimeout must be greater than 0 and at most 1 hour", ex4.getMessage());
 
         builder.withChannelShutdownTimeout(Duration.ofMinutes(10));
         Assert.assertEquals(Duration.ofSeconds(600), builder.getChannelShutdownTimeout());
+
+        builder.withChannelShutdownTimeout(Duration.ofHours(1));
+        Assert.assertEquals(Duration.ofHours(1), builder.getChannelShutdownTimeout());
     }
 }

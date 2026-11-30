@@ -1,5 +1,6 @@
 package tech.ydb.core.impl;
 
+import java.time.Duration;
 import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
@@ -35,6 +36,7 @@ public class MultiChannelTransport extends BaseGrpcTransport {
     private final List<EndpointRecord> endpoints;
     private final EndpointPool endpointPool;
     private final GrpcChannelPool channelPool;
+    private final Duration channelShutdownTimeout;
     private final ScheduledExecutorService scheduler;
 
     public MultiChannelTransport(GrpcTransportBuilder builder, List<HostAndPort> hosts) {
@@ -51,7 +53,8 @@ public class MultiChannelTransport extends BaseGrpcTransport {
                 .collect(Collectors.toList());
 
         this.callOptions = new AuthCallOptions(scheduler, endpoints, channelFactory, builder);
-        this.channelPool = new GrpcChannelPool(channelFactory, scheduler, builder.getChannelShutdownTimeout());
+        this.channelShutdownTimeout = builder.getChannelShutdownTimeout();
+        this.channelPool = new GrpcChannelPool(channelFactory, scheduler, channelShutdownTimeout);
         this.endpointPool = new EndpointPool(BalancingSettings.defaultInstance());
         this.endpointPool.setNewState(null, Piles.EMPTY, endpoints);
     }
@@ -70,7 +73,7 @@ public class MultiChannelTransport extends BaseGrpcTransport {
     protected void shutdown() {
         channelPool.shutdown();
         callOptions.close();
-        YdbSchedulerFactory.shutdownScheduler(scheduler);
+        YdbSchedulerFactory.shutdownScheduler(scheduler, channelShutdownTimeout.plusSeconds(5));
     }
 
     @Override
