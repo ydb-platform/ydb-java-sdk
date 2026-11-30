@@ -26,7 +26,7 @@ import org.slf4j.LoggerFactory;
  * @author Aleksandr Gorshenin
  */
 public class YdbSchedulerFactory {
-    /** Scheduler waits for closing of channels so this timeout must be greater that GrpcChannel.WAIT_FOR_CLOSING_MS */
+    /** Minimal time to wait for scheduler tasks, including the ones closing grpc channels */
     private static final long WAIT_FOR_SHUTDOWN_MS = 2 * 5000;
 
     private static final Logger logger = LoggerFactory.getLogger(YdbSchedulerFactory.class);
@@ -45,15 +45,16 @@ public class YdbSchedulerFactory {
     }
 
     public static boolean shutdownScheduler(ScheduledExecutorService scheduler, Duration timeout) {
+        long waitMs = Math.max(timeout.toMillis(), WAIT_FOR_SHUTDOWN_MS);
         try {
             scheduler.shutdown();
-            boolean closed = scheduler.awaitTermination(timeout.toMillis(), TimeUnit.MILLISECONDS);
+            boolean closed = scheduler.awaitTermination(waitMs, TimeUnit.MILLISECONDS);
             if (!closed) {
                 logger.warn("ydb scheduler shutdown timeout exceeded, terminate");
                 for (Runnable task: scheduler.shutdownNow()) {
                     logger.warn("   task {} is terminated", task);
                 }
-                closed = scheduler.awaitTermination(timeout.toMillis(), TimeUnit.MILLISECONDS);
+                closed = scheduler.awaitTermination(waitMs, TimeUnit.MILLISECONDS);
                 if (!closed) {
                     logger.warn("ydb scheduler shutdown problem");
                 }
