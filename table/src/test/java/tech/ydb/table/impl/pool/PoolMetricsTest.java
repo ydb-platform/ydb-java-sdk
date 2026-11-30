@@ -3,6 +3,7 @@ package tech.ydb.table.impl.pool;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -62,7 +63,7 @@ public class PoolMetricsTest extends FutureHelper {
         clock.reset(Instant.parse("2022-07-01T00:00:00.000Z"));
         when(meter.createCounter(anyString(), any(), any()))
                 .thenAnswer(inv -> counters.computeIfAbsent(inv.getArgument(0), k -> mock(LongCounter.class)));
-        when(meter.createHistogram(anyString(), any(), any())).thenReturn(createTime);
+        when(meter.createHistogram(anyString(), any(), any(), any())).thenReturn(createTime);
         doAnswer(inv -> {
             String name = inv.getArgument(0);
             gauges.put(name, inv.getArgument(3));
@@ -87,7 +88,8 @@ public class PoolMetricsTest extends FutureHelper {
         verify(meter).createCounter(eq(PREFIX + "requested"), eq("{session}"), anyString());
         verify(meter).createCounter(eq(PREFIX + "failed"), eq("{session}"), anyString());
         verify(meter).createCounter(eq(PREFIX + "closed"), eq("{session}"), anyString());
-        verify(meter).createHistogram(eq(PREFIX + "create_time"), eq("s"), anyString());
+        verify(meter).createHistogram(eq(PREFIX + "create_time"), eq("s"), anyString(),
+                eq(Arrays.asList(0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1d, 5d, 10d)));
         verify(meter).registerLongGauge(eq(PREFIX + "max"), eq("{session}"), anyString(), any());
         verify(meter).registerLongGauge(eq(PREFIX + "min"), eq("{session}"), anyString(), any());
         verify(meter).registerLongGauge(eq(PREFIX + "count"), eq("{session}"), anyString(), any());

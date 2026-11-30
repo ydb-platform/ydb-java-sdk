@@ -1,6 +1,7 @@
 package tech.ydb.topic.read.impl;
 
 import java.util.Arrays;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -27,6 +28,7 @@ final class ReaderMetrics {
     }
 
     private static final String MESSAGE_UNIT = "{message}";
+    private static final List<Double> DURATION_BUCKETS = Arrays.asList(0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1d, 5d, 10d);
 
     private final LongCounter deliveredMessages;
     private final LongCounter receivedMessages;
@@ -65,9 +67,9 @@ final class ReaderMetrics {
         this.sessionErrors = meter.createCounter("ydb.topic.reader.session.errors", "{error}",
                 "The number of reader stream session errors by retry decision.");
         this.compressionDuration = meter.createHistogram("ydb.topic.reader.compression.duration", "s",
-                "The time spent decompressing a message, excluding queueing.");
+                "The time spent decompressing a message, excluding queueing.", DURATION_BUCKETS);
         this.processingDuration = meter.createHistogram("ydb.topic.reader.message.processing.duration", "s",
-                "The time from receipt until a message is ready for delivery.");
+                "The time from receipt until a message is ready for delivery.", DURATION_BUCKETS);
         this.commonAttributes = createCommonAttributes(consumer, readerName);
     }
 

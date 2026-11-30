@@ -1,5 +1,8 @@
 package tech.ydb.table.impl.pool;
 
+import java.util.Arrays;
+import java.util.List;
+
 import javax.annotation.Nonnull;
 
 import tech.ydb.core.Status;
@@ -63,6 +66,7 @@ public final class PoolMetrics implements AutoCloseable {
 
     private static final String UNIT = "{session}";
     private static final double NANOS_IN_SECOND = 1_000_000_000.0;
+    private static final List<Double> DURATION_BUCKETS = Arrays.asList(0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1d, 5d, 10d);
 
     private final Attr poolNameAttr;
     private final Attr[] poolAttrs;
@@ -97,7 +101,8 @@ public final class PoolMetrics implements AutoCloseable {
         this.requested = meter.createCounter(prefix + "requested", UNIT, "Total CreateSession calls.");
         this.failed = meter.createCounter(prefix + "failed", UNIT, "Total failed session creations.");
         this.closed = meter.createCounter(prefix + "closed", UNIT, "Total closed sessions.");
-        this.createTime = meter.createHistogram(prefix + "create_time", "s", "Session creation cost.");
+        this.createTime = meter.createHistogram(prefix + "create_time", "s", "Session creation cost.",
+                DURATION_BUCKETS);
 
         this.maxGauge = meter.registerLongGauge(prefix + "max", UNIT, "Configured MaxPoolSize",
                 m -> m.record(queue.getTotalLimit(), poolAttrs));
