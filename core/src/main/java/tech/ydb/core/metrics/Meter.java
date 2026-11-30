@@ -1,5 +1,7 @@
 package tech.ydb.core.metrics;
 
+import java.util.Arrays;
+import java.util.List;
 import java.util.function.Consumer;
 
 import io.grpc.ExperimentalApi;
@@ -17,10 +19,17 @@ public interface Meter {
     }
 
     /**
-     * Creates a histogram of durations in seconds. {@link OpenTelemetryMeter} uses the OpenTelemetry database
-     * semantic conventions latency bucket boundaries {@code [0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1, 5, 10]}.
+     * Creates a histogram of durations in seconds with the OpenTelemetry database semantic conventions latency
+     * bucket boundaries {@code [0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1, 5, 10]}.
      */
     default DoubleHistogram createHistogram(String name, String unit, String description) {
+        return createHistogram(name, unit, description, Arrays.asList(0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1d, 5d, 10d));
+    }
+
+    /**
+     * Creates a histogram with recommended explicit bucket boundaries.
+     */
+    default DoubleHistogram createHistogram(String name, String unit, String description, List<Double> buckets) {
         return DoubleHistogram.NOOP;
     }
 

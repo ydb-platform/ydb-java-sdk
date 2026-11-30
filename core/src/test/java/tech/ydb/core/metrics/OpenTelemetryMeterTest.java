@@ -85,6 +85,15 @@ public class OpenTelemetryMeterTest {
     }
 
     @Test
+    public void histogramUsesExplicitBuckets() {
+        meter.createHistogram("ydb.test.buckets", "{attempt}", "test buckets", Arrays.asList(1d, 2d, 5d)).record(3d);
+
+        HistogramPointData point = single("ydb.test.buckets").getHistogramData().getPoints().iterator().next();
+        Assert.assertEquals(Arrays.asList(1d, 2d, 5d), point.getBoundaries());
+        Assert.assertEquals(Arrays.asList(0L, 0L, 1L, 0L), point.getCounts());
+    }
+
+    @Test
     public void gaugeInvokesCallbackOnCollect() {
         AtomicLong value = new AtomicLong(7L);
         MetricRegistration registration = meter.registerLongGauge("ydb.test.gauge", "{session}", "test gauge",

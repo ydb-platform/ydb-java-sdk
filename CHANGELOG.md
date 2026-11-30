@@ -1,5 +1,5 @@
 * Core: added opt-in PRIMARY/PROMOTED Bridge pile preference with synchronized-pile fallback
-* Core: OpenTelemetryMeter histograms use OpenTelemetry database latency bucket boundaries by default
+* Core: added Meter histograms with explicit bucket boundaries, OpenTelemetry database latency boundaries are used by default
 
 ## 2.5.0 ##
 * Core: upgraded to grpc-java v1.82.4
