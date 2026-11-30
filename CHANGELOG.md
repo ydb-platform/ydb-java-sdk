@@ -1,4 +1,5 @@
 * Core: added opt-in PRIMARY/PROMOTED Bridge pile preference with synchronized-pile fallback
+* Core: added Meter histograms with explicit bucket boundaries, OpenTelemetryMeter uses OpenTelemetry database latency boundaries by default
 * Table/Query: removed canceled or timed-out session acquires from the waiting queue immediately
 
 ## 2.5.0 ##
