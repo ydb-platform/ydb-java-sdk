@@ -7,6 +7,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import javax.annotation.Nullable;
 
+import tech.ydb.core.impl.Observability;
 import tech.ydb.core.metrics.Attr;
 import tech.ydb.core.metrics.DoubleHistogram;
 import tech.ydb.core.metrics.Meter;
@@ -23,6 +24,7 @@ public final class RetryMetrics {
     private final DoubleHistogram attempts;
 
     public RetryMetrics(Meter meter) {
+        Observability.reportMetricsUsage(meter);
         this.duration = meter.createHistogram("ydb.client.retry.duration", "s",
                 "Total user-visible duration of a logical operation executed through the retry policy, "
                         + "including all attempts and back-off delays.",
