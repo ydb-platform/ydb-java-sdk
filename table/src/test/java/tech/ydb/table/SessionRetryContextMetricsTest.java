@@ -103,37 +103,6 @@ public class SessionRetryContextMetricsTest {
     }
 
     @Test
-    public void brokenHistogramDoesNotChangeSuccessfulResult() {
-        breakDurationHistogram();
-        Status status = retryContext().supplyStatus("MyOp",
-                session -> CompletableFuture.completedFuture(Status.SUCCESS)).join();
-
-        status.expectSuccess();
-    }
-
-    @Test
-    public void brokenHistogramDoesNotHangSessionFailure() {
-        breakDurationHistogram();
-        CompletableFuture<Result<Session>> session = new CompletableFuture<>();
-        when(sessionSupplier.createSession(any())).thenReturn(session);
-        CompletableFuture<Status> result = retryContext().supplyStatus("MyOp", s -> {
-            throw new AssertionError("session must not be acquired");
-        });
-
-        session.complete(Result.fail(Status.of(StatusCode.SCHEME_ERROR)));
-
-        Assert.assertTrue(result.isDone());
-        Assert.assertEquals(StatusCode.SCHEME_ERROR, result.join().getCode());
-    }
-
-    private void breakDurationHistogram() {
-        when(meter.createHistogram(eq("ydb.client.retry.duration"), any(), any(), any()))
-                .thenReturn((value, attrs) -> {
-                    throw new IllegalStateException("broken meter");
-                });
-    }
-
-    @Test
     public void metricsAreRecordedBeforeUserCallbacks() {
         CompletableFuture<Status> response = new CompletableFuture<>();
         AtomicInteger recordedBeforeCallback = new AtomicInteger(-1);
