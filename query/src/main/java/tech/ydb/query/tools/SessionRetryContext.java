@@ -251,7 +251,6 @@ public class SessionRetryContext {
 
                                 Status status = toStatus(fnResult);
                                 if (status.isSuccess()) {
-                                    metricsOperation.finish();
                                     if (promise.complete(fnResult)) {
                                         finishSpans(status, null);
                                     } else {
