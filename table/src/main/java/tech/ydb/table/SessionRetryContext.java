@@ -283,7 +283,7 @@ public class SessionRetryContext {
                                 if (status.isSuccess()) {
                                     if (promise.complete(fnResult)) {
                                         handler.onSuccess(SessionRetryContext.this, retryNumber.get(), ms());
-                                        finishSpans(status, null);
+                                        finishObservability(status, null);
                                     } else {
                                         handler.onCancel(SessionRetryContext.this, retryNumber.get(), ms());
                                         finishOnCancel();
@@ -294,7 +294,7 @@ public class SessionRetryContext {
                             }
                         } catch (Throwable unexpected) {
                             handler.onError(SessionRetryContext.this, unexpected, retryNumber.get(), ms());
-                            finishSpans(null, unexpected);
+                            finishObservability(null, unexpected);
                             promise.completeExceptionally(unexpected);
                         }
                     });
@@ -314,14 +314,14 @@ public class SessionRetryContext {
         }
 
         private void finishOnCancel() {
-            finishSpans(null, new CancellationException("RunWithRetry was cancelled"));
+            finishObservability(null, new CancellationException("RunWithRetry was cancelled"));
         }
 
         private void handleError(@Nonnull Status status, R result) {
             StatusCode code = status.getCode();
             if (!canRetry(code)) {
                 handler.onError(SessionRetryContext.this, code, retryNumber.get(), ms());
-                finishSpans(status, null);
+                finishObservability(status, null);
                 promise.complete(result);
                 return;
             }
@@ -335,7 +335,7 @@ public class SessionRetryContext {
                 scheduleNext(next);
             } else {
                 handler.onLimit(SessionRetryContext.this, code, maxRetries, ms());
-                finishSpans(status, null);
+                finishObservability(status, null);
                 promise.complete(result);
             }
         }
@@ -344,7 +344,7 @@ public class SessionRetryContext {
             // Check retrayable execption
             if (!canRetry(ex)) {
                 handler.onError(SessionRetryContext.this, ex, retryNumber.get(), ms());
-                finishSpans(null, ex);
+                finishObservability(null, ex);
                 promise.completeExceptionally(ex);
                 return;
             }
@@ -358,7 +358,7 @@ public class SessionRetryContext {
                 scheduleNext(next);
             } else {
                 handler.onLimit(SessionRetryContext.this, ex, maxRetries, ms());
-                finishSpans(null, ex);
+                finishObservability(null, ex);
                 promise.completeExceptionally(ex);
             }
         }
@@ -382,7 +382,7 @@ public class SessionRetryContext {
             trySpan = Span.NOOP;
         }
 
-        private void finishSpans(@Nullable Status status, Throwable throwable) {
+        private void finishObservability(@Nullable Status status, Throwable throwable) {
             Throwable unwrapped = FutureTools.unwrapCompletionException(throwable);
             finishTrySpan(status, throwable);
             executeSpan.setStatus(status, unwrapped);

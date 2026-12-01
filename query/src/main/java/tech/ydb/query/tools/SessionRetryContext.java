@@ -252,7 +252,7 @@ public class SessionRetryContext {
                                 Status status = toStatus(fnResult);
                                 if (status.isSuccess()) {
                                     if (promise.complete(fnResult)) {
-                                        finishSpans(status, null);
+                                        finishObservability(status, null);
                                     } else {
                                         finishOnCancel();
                                     }
@@ -261,7 +261,7 @@ public class SessionRetryContext {
                                 }
                             }
                         } catch (Throwable unexpected) {
-                            finishSpans(null, unexpected);
+                            finishObservability(null, unexpected);
                             promise.completeExceptionally(unexpected);
                         }
                     });
@@ -281,13 +281,13 @@ public class SessionRetryContext {
         }
 
         private void finishOnCancel() {
-            finishSpans(null, new CancellationException("RunWithRetry was cancelled"));
+            finishObservability(null, new CancellationException("RunWithRetry was cancelled"));
         }
 
         private void handleError(@Nonnull Status status, R result) {
             // Check retrayable status
             if (!canRetry(status.getCode())) {
-                finishSpans(status, null);
+                finishObservability(status, null);
                 promise.complete(result);
                 return;
             }
@@ -299,7 +299,7 @@ public class SessionRetryContext {
                 startNextRetrySpan(next);
                 scheduleNext(next);
             } else {
-                finishSpans(status, null);
+                finishObservability(status, null);
                 promise.complete(result);
             }
         }
@@ -307,7 +307,7 @@ public class SessionRetryContext {
         private void handleException(@Nonnull Throwable ex) {
             // Check retrayable execption
             if (!canRetry(ex)) {
-                finishSpans(null, ex);
+                finishObservability(null, ex);
                 promise.completeExceptionally(ex);
                 return;
             }
@@ -319,7 +319,7 @@ public class SessionRetryContext {
                 startNextRetrySpan(next);
                 scheduleNext(next);
             } else {
-                finishSpans(null, ex);
+                finishObservability(null, ex);
                 promise.completeExceptionally(ex);
             }
         }
@@ -343,7 +343,7 @@ public class SessionRetryContext {
             trySpan = Span.NOOP;
         }
 
-        private void finishSpans(@Nullable Status status, Throwable throwable) {
+        private void finishObservability(@Nullable Status status, Throwable throwable) {
             Throwable unwrapped = FutureTools.unwrapCompletionException(throwable);
             finishTrySpan(status, throwable);
             executeSpan.setStatus(status, unwrapped);
