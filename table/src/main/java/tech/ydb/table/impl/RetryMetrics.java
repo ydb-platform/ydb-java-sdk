@@ -7,12 +7,16 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import javax.annotation.Nullable;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import tech.ydb.core.impl.Observability;
 import tech.ydb.core.metrics.Attr;
 import tech.ydb.core.metrics.DoubleHistogram;
 import tech.ydb.core.metrics.Meter;
 
 public final class RetryMetrics {
+    private static final Logger logger = LoggerFactory.getLogger(RetryMetrics.class);
     private static final String OPERATION_NAME_ATTR = "operation.name";
     private static final Attr[] NO_ATTRS = new Attr[0];
     private static final double NANOS_IN_SECOND = 1_000_000_000.0;
@@ -59,8 +63,12 @@ public final class RetryMetrics {
             if (!finished.compareAndSet(false, true)) {
                 return;
             }
-            duration.record((System.nanoTime() - startNanos) / NANOS_IN_SECOND, attrs);
-            attempts.record(attemptCount.get(), attrs);
+            try {
+                duration.record((System.nanoTime() - startNanos) / NANOS_IN_SECOND, attrs);
+                attempts.record(attemptCount.get(), attrs);
+            } catch (RuntimeException ex) {
+                logger.warn("Failed to record retry metrics", ex);
+            }
         }
     }
 }
