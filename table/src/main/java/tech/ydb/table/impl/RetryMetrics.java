@@ -40,7 +40,6 @@ public final class RetryMetrics {
     public final class Operation {
         private final long startNanos = System.nanoTime();
         private int attemptCount;
-        private boolean finished;
         private final Attr[] attrs;
 
         private Operation(@Nullable String operationName) {
@@ -54,10 +53,6 @@ public final class RetryMetrics {
         }
 
         public void finish() {
-            if (finished) {
-                return;
-            }
-            finished = true;
             duration.record((System.nanoTime() - startNanos) / NANOS_IN_SECOND, attrs);
             attempts.record(attemptCount, attrs);
         }
