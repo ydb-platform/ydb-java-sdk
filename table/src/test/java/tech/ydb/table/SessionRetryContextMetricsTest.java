@@ -103,19 +103,6 @@ public class SessionRetryContextMetricsTest {
     }
 
     @Test
-    public void cancelledOperationIsRecordedOnCancel() {
-        CompletableFuture<Status> response = new CompletableFuture<>();
-        CompletableFuture<Status> result = retryContext().supplyStatus("MyOp", session -> response);
-
-        result.cancel(false);
-        verify(attempts).record(eq(1d), argThat(myOp));
-        verify(duration).record(anyDouble(), argThat(myOp));
-
-        response.complete(Status.SUCCESS);
-        verifyNoMoreInteractions(attempts, duration);
-    }
-
-    @Test
     public void brokenHistogramDoesNotChangeSuccessfulResult() {
         breakDurationHistogram();
         Status status = retryContext().supplyStatus("MyOp",

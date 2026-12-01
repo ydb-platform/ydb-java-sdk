@@ -185,11 +185,6 @@ public class SessionRetryContext {
         BaseRetryableTask(@Nullable String operationName, Function<QuerySession, CompletableFuture<R>> fn) {
             this.fn = fn;
             this.metricsOperation = metrics.startOperation(operationName);
-            promise.whenComplete((result, error) -> {
-                if (promise.isCancelled()) {
-                    metricsOperation.finish();
-                }
-            });
             this.tracer = queryClient.getTracer();
             this.executeSpan = tracer.startSpan(operationName != null ? operationName : EXECUTE_SPAN_NAME,
                     SpanKind.INTERNAL);

@@ -210,11 +210,6 @@ public class SessionRetryContext {
             this.fn = fn;
             this.handler = h;
             this.metricsOperation = metrics.startOperation(operationName);
-            promise.whenComplete((result, error) -> {
-                if (promise.isCancelled()) {
-                    metricsOperation.finish();
-                }
-            });
             this.tracer = sessionSupplier.getTracer();
             this.executeSpan = tracer.startSpan(operationName != null ? operationName : EXECUTE_SPAN_NAME,
                     SpanKind.INTERNAL);
