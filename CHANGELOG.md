@@ -1,7 +1,12 @@
+## 2.5.1 ##
 * Core: added opt-in PRIMARY/PROMOTED Bridge pile preference with synchronized-pile fallback
 * Core: added Meter histograms with explicit bucket boundaries, OpenTelemetryMeter uses OpenTelemetry database latency boundaries by default
+* Core: added GrpcTransportBuilder.withChannelShutdownTimeout option
+* Core: added backoff with jitter to background token refresh retries
+* Core: updated metrics schema version to 0.3.0
 * Query: added `ydb.client.retry.duration` and `ydb.client.retry.attempts` metrics and operation name to SessionRetryContext
 * Table: added `ydb.client.retry.duration` and `ydb.client.retry.attempts` metrics and operation name to SessionRetryContext
+* Topic: added partition key ranges to PartitionInfo
 
 ## 2.5.0 ##
 * Core: upgraded to grpc-java v1.82.4
