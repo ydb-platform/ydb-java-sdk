@@ -11,6 +11,9 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -817,6 +820,63 @@ public class WaitingQueueTest extends FutureHelper {
         queue.release(resource);
         check(queue).queueSize(0).idleSize(0).waitingsCount(0);
         check(rs).requestsCount(0).activeCount(0);
+    }
+
+    @Test
+    public void cancellationRacingWithReleasePreservesWaitingCapacity() throws Exception {
+        ExecutorService workers = Executors.newFixedThreadPool(2);
+        try {
+            for (int attempt = 0; attempt < 32; attempt++) {
+                checkCancellationRacingWithRelease(workers);
+            }
+        } finally {
+            workers.shutdownNow();
+        }
+    }
+
+    private void checkCancellationRacingWithRelease(ExecutorService workers) throws Exception {
+        ResourceHandler handler = new ResourceHandler();
+        try (WaitingQueue<Resource> queue = new WaitingQueue<>(handler, 1, 2)) {
+            CompletableFuture<Resource> first = pendingFuture(acquire(queue));
+            handler.completeNext();
+            Resource held = pendingIsReady(first);
+            CompletableFuture<Resource> contested = pendingFuture(acquire(queue));
+            CompletableFuture<Resource> surviving = pendingFuture(acquire(queue));
+
+            CountDownLatch ready = new CountDownLatch(2);
+            CountDownLatch start = new CountDownLatch(1);
+            Future<Boolean> cancelled = workers.submit(() -> {
+                ready.countDown();
+                Assert.assertTrue(start.await(5, TimeUnit.SECONDS));
+                return contested.cancel(false);
+            });
+            Future<?> released = workers.submit(() -> {
+                ready.countDown();
+                Assert.assertTrue(start.await(5, TimeUnit.SECONDS));
+                queue.release(held);
+                return null;
+            });
+            boolean bothReady = ready.await(5, TimeUnit.SECONDS);
+            start.countDown();
+            Assert.assertTrue("Both workers should be ready", bothReady);
+            released.get(5, TimeUnit.SECONDS);
+            if (cancelled.get(5, TimeUnit.SECONDS)) {
+                Assert.assertTrue(contested.isCancelled());
+            } else {
+                Assert.assertSame(held, pendingIsReady(contested));
+                queue.release(held);
+            }
+            Assert.assertSame(held, pendingIsReady(surviving));
+
+            CompletableFuture<Resource> next = pendingFuture(acquire(queue));
+            CompletableFuture<Resource> last = pendingFuture(acquire(queue));
+            exceptionallyFuture(acquire(queue), LIMIT_EXCEEDED);
+            queue.release(held);
+            Assert.assertSame(held, pendingIsReady(next));
+            queue.release(held);
+            Assert.assertSame(held, pendingIsReady(last));
+            queue.release(held);
+        }
     }
 
     @Test
