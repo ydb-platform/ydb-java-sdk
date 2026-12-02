@@ -243,6 +243,11 @@ public final class GrpcTableRpc implements TableRpc {
     }
 
     @Override
+    public String getEndpoint() {
+        return transport.getEndpoint();
+    }
+
+    @Override
     public ScheduledExecutorService getScheduler() {
         return transport.getScheduler();
     }

@@ -25,12 +25,20 @@ import tech.ydb.core.UnexpectedResultException;
 import tech.ydb.core.impl.Observability;
 import tech.ydb.core.metrics.Meter;
 import tech.ydb.core.utils.FutureTools;
+import tech.ydb.proto.table.YdbTable;
 import tech.ydb.table.Session;
 import tech.ydb.table.SessionPoolStats;
 import tech.ydb.table.impl.BaseSession;
+import tech.ydb.table.impl.OperationMetrics;
+import tech.ydb.table.query.DataQueryResult;
+import tech.ydb.table.query.Params;
 import tech.ydb.table.rpc.TableRpc;
+import tech.ydb.table.settings.CommitTxSettings;
 import tech.ydb.table.settings.CreateSessionSettings;
 import tech.ydb.table.settings.DeleteSessionSettings;
+import tech.ydb.table.settings.ExecuteDataQuerySettings;
+import tech.ydb.table.settings.RollbackTxSettings;
+import tech.ydb.table.transaction.TxControl;
 
 /**
  *
@@ -51,6 +59,7 @@ public class SessionPool implements AutoCloseable {
 
     private final StatsImpl stats = new StatsImpl();
     private final PoolMetrics metrics;
+    private final OperationMetrics operations;
 
     public SessionPool(Clock clock, TableRpc rpc, boolean keepQueryText, SessionPoolOptions options) {
         this(clock, rpc, keepQueryText, options, Meter.NOOP, "default");
@@ -64,6 +73,7 @@ public class SessionPool implements AutoCloseable {
         this.scheduler = rpc.getScheduler();
         this.queue = new WaitingQueue<>(new Handler(rpc, keepQueryText), options.getMaxSize());
         this.metrics = new PoolMetrics(meter, "table", poolName, queue, this.minSize);
+        this.operations = new OperationMetrics(meter, rpc.getDatabase(), rpc.getEndpoint());
         Observability.reportMetricsUsage(meter);
 
         KeepAliveTask keepAlive = new KeepAliveTask(options);
@@ -168,6 +178,30 @@ public class SessionPool implements AutoCloseable {
         }
 
         @Override
+        protected CompletableFuture<Result<DataQueryResult>> executeDataQueryInternal(
+                String query, YdbTable.TransactionControl txControl, Params params, ExecuteDataQuerySettings settings) {
+            return operations.onResult("ExecuteQuery", super.executeDataQueryInternal(query, txControl, params,
+                    settings));
+        }
+
+        @Override
+        protected CompletableFuture<Result<DataQueryResult>> executePreparedDataQuery(String queryId,
+                String queryText, TxControl<?> txControl, Params params, ExecuteDataQuerySettings settings) {
+            return operations.onResult("ExecuteQuery", super.executePreparedDataQuery(queryId, queryText, txControl,
+                    params, settings));
+        }
+
+        @Override
+        protected CompletableFuture<Status> commitTransactionInternal(String txId, CommitTxSettings settings) {
+            return operations.onStatus("Commit", super.commitTransactionInternal(txId, settings));
+        }
+
+        @Override
+        protected CompletableFuture<Status> rollbackTransactionInternal(String txId, RollbackTxSettings settings) {
+            return operations.onStatus("Rollback", super.rollbackTransactionInternal(txId, settings));
+        }
+
+        @Override
         public void close() {
             stats.released.increment();
             metrics.onSessionReleased();
@@ -199,8 +233,8 @@ public class SessionPool implements AutoCloseable {
                 stats.requested.increment();
                 metrics.onSessionRequested();
                 long startNanos = System.nanoTime();
-                return BaseSession
-                        .createSessionId(tableRpc, CREATE_SETTINGS, true)
+                return operations
+                        .onResult("CreateSession", BaseSession.createSessionId(tableRpc, CREATE_SETTINGS, true))
                         .thenApply(response -> {
                             metrics.onCreateTime(System.nanoTime() - startNanos);
 

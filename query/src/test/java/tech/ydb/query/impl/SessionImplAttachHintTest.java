@@ -11,6 +11,7 @@ import tech.ydb.core.StatusCode;
 import tech.ydb.core.grpc.GrpcReadStream;
 import tech.ydb.core.grpc.GrpcRequestSettings;
 import tech.ydb.core.grpc.GrpcTransport;
+import tech.ydb.core.metrics.Meter;
 import tech.ydb.core.tracing.NoopTracer;
 import tech.ydb.proto.StatusCodesProtos.StatusIds;
 import tech.ydb.proto.query.YdbQuery;
@@ -36,6 +37,8 @@ public class SessionImplAttachHintTest {
 
     static {
         when(DUMMY_TRANSPORT.getTracer()).thenReturn(NoopTracer.getInstance());
+        when(DUMMY_TRANSPORT.getDatabase()).thenReturn("/local");
+        when(DUMMY_TRANSPORT.getEndpoint()).thenReturn("localhost:2136");
     }
 
     @Test
@@ -129,7 +132,7 @@ public class SessionImplAttachHintTest {
         private GrpcRequestSettings capturedSettings;
 
         TestRpc(GrpcReadStream<YdbQuery.SessionState> attachStream) {
-            super(DUMMY_TRANSPORT);
+            super(DUMMY_TRANSPORT, Meter.NOOP);
             this.attachStream = attachStream;
         }
 

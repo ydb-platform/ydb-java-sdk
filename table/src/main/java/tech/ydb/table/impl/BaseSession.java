@@ -1174,9 +1174,8 @@ public abstract class BaseSession implements Session {
                 .thenApply(result -> result.map(ReadRowsResult::new));
     }
 
-    CompletableFuture<Result<DataQueryResult>> executePreparedDataQuery(String queryId, @Nullable String queryText,
-                                                                        TxControl<?> txControl, Params params,
-                                                                        ExecuteDataQuerySettings settings) {
+    protected CompletableFuture<Result<DataQueryResult>> executePreparedDataQuery(String queryId,
+            @Nullable String queryText, TxControl<?> txControl, Params params, ExecuteDataQuerySettings settings) {
         YdbTable.ExecuteDataQueryRequest.Builder request = YdbTable.ExecuteDataQueryRequest.newBuilder()
                 .setSessionId(id)
                 .setOperationParams(Operation.buildParams(settings.toOperationSettings()))

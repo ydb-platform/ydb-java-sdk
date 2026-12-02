@@ -6,6 +6,7 @@ import tech.ydb.core.Result;
 import tech.ydb.core.grpc.GrpcReadStream;
 import tech.ydb.core.grpc.GrpcRequestSettings;
 import tech.ydb.core.grpc.GrpcTransport;
+import tech.ydb.core.metrics.Meter;
 import tech.ydb.core.operation.StatusExtractor;
 import tech.ydb.core.tracing.Span;
 import tech.ydb.core.tracing.SpanKind;
@@ -13,6 +14,7 @@ import tech.ydb.core.tracing.Tracer;
 import tech.ydb.proto.OperationProtos;
 import tech.ydb.proto.query.YdbQuery;
 import tech.ydb.proto.query.v1.QueryServiceGrpc;
+import tech.ydb.table.impl.OperationMetrics;
 
 /**
  *
@@ -51,14 +53,20 @@ class QueryServiceRpc {
 
     private final GrpcTransport transport;
     private final Tracer trace;
+    private final OperationMetrics metrics;
 
-    QueryServiceRpc(GrpcTransport transport) {
+    QueryServiceRpc(GrpcTransport transport, Meter meter) {
         this.transport = transport;
         this.trace = transport.getTracer();
+        this.metrics = new OperationMetrics(meter, transport.getDatabase(), transport.getEndpoint());
     }
 
     Span startSpan(String spanName) {
         return trace.startSpan(spanName, SpanKind.CLIENT);
+    }
+
+    OperationMetrics getMetrics() {
+        return metrics;
     }
 
     public CompletableFuture<Result<YdbQuery.CreateSessionResponse>> createSession(

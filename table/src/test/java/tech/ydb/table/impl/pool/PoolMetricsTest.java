@@ -42,6 +42,7 @@ public class PoolMetricsTest extends FutureHelper {
     private static final Duration TIMEOUT = Duration.ofMillis(50);
     private static final String POOL = "my-pool";
     private static final String PREFIX = "ydb.table.session.";
+    private static final String OPERATION_FAILED = "ydb.client.operation.failed";
 
     private final MockedClock clock = MockedClock.create(ZoneId.of("UTC"));
     private final MockedScheduler scheduler = new MockedScheduler(clock);
@@ -184,8 +185,32 @@ public class PoolMetricsTest extends FutureHelper {
         verify(createTime).record(anyDouble(), argThat(poolName));
         verify(counter("created"), never()).add(anyLong(), any());
         verify(counter("acquired"), never()).add(anyLong(), any());
+        verifyOperationFailed("CreateSession", "OVERLOADED");
+        verifyNoMoreInteractions(counters.get(OPERATION_FAILED));
 
         pool.close();
+    }
+
+    @Test
+    public void failedQueryRecordsOperationFailedCounter() {
+        SessionPool pool = createPool(0, 2);
+        CompletableFuture<Result<Session>> acquire = pendingFuture(pool.acquire(TIMEOUT));
+        tableRpc.nextCreateSession().completeSuccess();
+        Session session = futureIsReady(acquire).getValue();
+
+        CompletableFuture<Result<DataQueryResult>> success = session.executeDataQuery("SELECT 1", TxControl.onlineRo());
+        tableRpc.nextExecuteDataQuery().completeSuccess();
+        Assert.assertTrue(futureIsReady(success).isSuccess());
+
+        CompletableFuture<Result<DataQueryResult>> query = session.executeDataQuery("SELECT 1", TxControl.onlineRo());
+        tableRpc.nextExecuteDataQuery().completeOverloaded();
+        Assert.assertFalse(futureIsReady(query).isSuccess());
+        session.close();
+
+        verifyOperationFailed("ExecuteQuery", "OVERLOADED");
+        verifyNoMoreInteractions(counters.get(OPERATION_FAILED));
+        pool.close();
+        tableRpc.completeSessionDeleteRequests();
     }
 
     @Test
@@ -245,6 +270,16 @@ public class PoolMetricsTest extends FutureHelper {
                 argThat(a -> a.getKey().equals("reason") && a.getValue().equals(reason))
         );
         verifyNoMoreInteractions(counter("closed"));
+    }
+
+    private void verifyOperationFailed(String operation, String status) {
+        verify(counters.get(OPERATION_FAILED)).add(
+                eq(1L),
+                argThat(a -> a.getKey().equals("database") && a.getValue().isEmpty()),
+                argThat(a -> a.getKey().equals("endpoint") && a.getValue().isEmpty()),
+                argThat(a -> a.getKey().equals("operation.name") && a.getValue().equals(operation)),
+                argThat(a -> a.getKey().equals("status_code") && a.getValue().equals(status))
+        );
     }
 
     private static boolean attr(Attr attr, String shortKey, String value) {
