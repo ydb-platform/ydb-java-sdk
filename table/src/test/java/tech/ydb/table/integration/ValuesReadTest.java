@@ -5,6 +5,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
+import java.util.Arrays;
 import java.util.UUID;
 
 import org.junit.Assert;
@@ -311,6 +312,13 @@ public class ValuesReadTest {
         Assert.assertFalse(rs2.next());
     }
 
+    private static Issue[] errorIssues(Status status) {
+        // newer servers may add informational issues (e.g. about optimizer fallback)
+        return Arrays.stream(status.getIssues())
+                .filter(issue -> issue.getSeverity() == Issue.Severity.ERROR)
+                .toArray(Issue[]::new);
+    }
+
     private void assertTimestamp(ValueReader vr, boolean optional, Instant expected) {
         Assert.assertNotNull(vr);
         if (optional) {
@@ -356,7 +364,7 @@ public class ValuesReadTest {
         ).join().getStatus();
 
         Assert.assertEquals(StatusCode.GENERIC_ERROR, invalid.getCode());
-        Issue[] issues = invalid.getIssues();
+        Issue[] issues = errorIssues(invalid);
         Assert.assertEquals(2, issues.length);
         Assert.assertEquals("Invalid value \"1969-12-31T23:59:59.999999Z\" for type Timestamp", issues[0].getMessage());
         Assert.assertEquals("Invalid value \"2106-01-01T00:00:00.000000Z\" for type Timestamp", issues[1].getMessage());
@@ -492,7 +500,7 @@ public class ValuesReadTest {
         ).join().getStatus();
 
         Assert.assertEquals(StatusCode.GENERIC_ERROR, invalid.getCode());
-        Issue[] issues = invalid.getIssues();
+        Issue[] issues = errorIssues(invalid);
         Assert.assertEquals(2, issues.length);
         Assert.assertEquals("Invalid value \"-144170-01-01T00:00:00Z\" for type Timestamp64", issues[0].getMessage());
         Assert.assertEquals("Invalid value \"148108-01-01T00:00:00.000000Z\" for type Timestamp64", issues[1].getMessage());
