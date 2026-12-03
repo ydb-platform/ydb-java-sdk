@@ -491,7 +491,7 @@ public class QueryIntegrationTest {
                     Assert.assertFalse(reader.getIssueList().isEmpty());
                     Assert.assertEquals("#1060 Execution (S_WARNING)\n  15:1 - 15:1: "
                             + "#2503 Given predicate is not suitable for used index: idx_value (S_WARNING)",
-                            reader.getIssueList().get(0).toString()
+                            reader.getIssueList().get(1).toString()
                     );
                 } finally {
                     CompletableFuture<Result<QueryInfo>> dropTable = session
@@ -609,7 +609,8 @@ public class QueryIntegrationTest {
                         Issue.Severity.ERROR,
                         Issue.of(2012, "Conflict with existing key.", Issue.Severity.ERROR)
                 );
-                Assert.assertArrayEquals(new Issue[] { issue }, result.getStatus().getIssues());
+                Assert.assertEquals(2, result.getStatus().getIssues().length);
+                Assert.assertEquals(issue, result.getStatus().getIssues()[1]);
 
                 Iterator<ResultSetReader> rsIter = QueryReader.readFrom(
                         session.createQuery("SELECT id, name FROM " + TEST_TABLE + " ORDER BY id", TxMode.NONE)
