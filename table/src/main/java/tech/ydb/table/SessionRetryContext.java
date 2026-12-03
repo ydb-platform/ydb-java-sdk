@@ -92,12 +92,13 @@ public class SessionRetryContext {
      * Executes the function with retries as one logical operation.
      *
      * @param operationName name of the logical operation, used as the retry span name and reported as the
-     * {@code operation.name} attribute of {@code ydb.client.retry.*} metrics
+     * {@code operation.name} attribute of {@code ydb.client.retry.*} metrics; if {@code null}, the attribute is not
+     * reported
      * @param fn function to execute
      * @param <T> type of the result value
      * @return future with the result of the last attempt
      */
-    public <T> CompletableFuture<Result<T>> supplyResult(String operationName,
+    public <T> CompletableFuture<Result<T>> supplyResult(@Nullable String operationName,
                                                          Function<Session, CompletableFuture<Result<T>>> fn) {
         return supplyResult(operationName, SessionRetryHandler.DEFAULT, fn);
     }
@@ -106,24 +107,23 @@ public class SessionRetryContext {
      * Executes the function with retries as one logical operation.
      *
      * @param operationName name of the logical operation, used as the retry span name and reported as the
-     * {@code operation.name} attribute of {@code ydb.client.retry.*} metrics
+     * {@code operation.name} attribute of {@code ydb.client.retry.*} metrics; if {@code null}, the attribute is not
+     * reported
      * @param fn function to execute
      * @return future with the status of the last attempt
      */
-    public CompletableFuture<Status> supplyStatus(String operationName,
+    public CompletableFuture<Status> supplyStatus(@Nullable String operationName,
                                                   Function<Session, CompletableFuture<Status>> fn) {
         return supplyStatus(operationName, SessionRetryHandler.DEFAULT, fn);
     }
 
-    public <T> CompletableFuture<Result<T>> supplyResult(String operationName, SessionRetryHandler h,
+    public <T> CompletableFuture<Result<T>> supplyResult(@Nullable String operationName, SessionRetryHandler h,
                                                          Function<Session, CompletableFuture<Result<T>>> fn) {
-        Objects.requireNonNull(operationName, "operationName is null");
         return execute(new RetryableResultTask<>(operationName, h, fn));
     }
 
-    public CompletableFuture<Status> supplyStatus(String operationName, SessionRetryHandler h,
+    public CompletableFuture<Status> supplyStatus(@Nullable String operationName, SessionRetryHandler h,
                                                   Function<Session, CompletableFuture<Status>> fn) {
-        Objects.requireNonNull(operationName, "operationName is null");
         return execute(new RetryableStatusTask(operationName, h, fn));
     }
 
