@@ -313,7 +313,7 @@ public class YdbTransportImplTest {
         Assert.assertFalse(scheduler.isShutdown());
         Assert.assertFalse(scheduler.isTerminated());
 
-        YdbSchedulerFactory.shutdownScheduler(custom, Duration.ofSeconds(1));
+        YdbSchedulerFactory.shutdownScheduler(custom);
     }
 
     @Test

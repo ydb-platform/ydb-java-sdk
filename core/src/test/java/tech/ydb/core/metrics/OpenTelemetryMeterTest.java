@@ -1,7 +1,6 @@
 package tech.ydb.core.metrics;
 
 import java.io.IOException;
-import java.util.Arrays;
 import java.util.Collection;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
@@ -73,24 +72,6 @@ public class OpenTelemetryMeterTest {
         Assert.assertEquals(1L, point.getCount());
         Assert.assertEquals(0.5d, point.getSum(), 0.0001d);
         Assert.assertEquals("my-pool", point.getAttributes().get(POOL));
-    }
-
-    @Test
-    public void histogramUsesLatencyBucketsByDefault() {
-        meter.createHistogram("ydb.test.latency", "s", "test latency").record(0.02d);
-
-        HistogramPointData point = single("ydb.test.latency").getHistogramData().getPoints().iterator().next();
-        Assert.assertEquals(Arrays.asList(0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1d, 5d, 10d), point.getBoundaries());
-        Assert.assertEquals(Arrays.asList(0L, 0L, 0L, 1L, 0L, 0L, 0L, 0L, 0L, 0L), point.getCounts());
-    }
-
-    @Test
-    public void histogramUsesExplicitBuckets() {
-        meter.createHistogram("ydb.test.buckets", "{attempt}", "test buckets", Arrays.asList(1d, 2d, 5d)).record(3d);
-
-        HistogramPointData point = single("ydb.test.buckets").getHistogramData().getPoints().iterator().next();
-        Assert.assertEquals(Arrays.asList(1d, 2d, 5d), point.getBoundaries());
-        Assert.assertEquals(Arrays.asList(0L, 0L, 1L, 0L), point.getCounts());
     }
 
     @Test

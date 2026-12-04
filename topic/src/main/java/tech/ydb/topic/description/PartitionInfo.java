@@ -6,7 +6,6 @@ import java.util.Objects;
 import javax.annotation.Nullable;
 
 import com.google.common.collect.ImmutableList;
-import com.google.protobuf.ByteString;
 
 import tech.ydb.proto.topic.YdbTopic;
 
@@ -19,11 +18,6 @@ public class PartitionInfo {
     private final List<Long> childPartitionIds;
     private final List<Long> parentPartitionIds;
     private final PartitionStats partitionStats;
-    private final boolean keyRange;
-    @Nullable
-    private final ByteString fromBound;
-    @Nullable
-    private final ByteString toBound;
 
     public PartitionInfo(YdbTopic.DescribeTopicResult.PartitionInfo info) {
         this.partitionId = info.getPartitionId();
@@ -31,10 +25,6 @@ public class PartitionInfo {
         this.childPartitionIds = ImmutableList.copyOf(info.getChildPartitionIdsList());
         this.parentPartitionIds = ImmutableList.copyOf(info.getParentPartitionIdsList());
         this.partitionStats = info.hasPartitionStats() ? new PartitionStats(info.getPartitionStats()) : null;
-        this.keyRange = info.hasKeyRange();
-        YdbTopic.PartitionKeyRange range = info.getKeyRange();
-        this.fromBound = range.hasFromBound() ? range.getFromBound() : null;
-        this.toBound = range.hasToBound() ? range.getToBound() : null;
     }
 
     public long getPartitionId() {
@@ -51,38 +41,6 @@ public class PartitionInfo {
 
     public List<Long> getParentPartitionIds() {
         return parentPartitionIds;
-    }
-
-    /**
-     * Whether the server supplied a key range, including a range with both ends unbounded.
-     * @return true if key-range metadata is present
-     */
-    public boolean hasKeyRange() {
-        return keyRange;
-    }
-
-    public boolean hasFromBound() {
-        return fromBound != null;
-    }
-
-    public boolean hasToBound() {
-        return toBound != null;
-    }
-
-    /**
-     * Inclusive lower bound, compared as unsigned bytes. Empty means unbounded.
-     * @return a defensive copy of the bound
-     */
-    public byte[] getFromBound() {
-        return fromBound == null ? new byte[0] : fromBound.toByteArray();
-    }
-
-    /**
-     * Exclusive upper bound, compared as unsigned bytes. Empty means unbounded.
-     * @return a defensive copy of the bound
-     */
-    public byte[] getToBound() {
-        return toBound == null ? new byte[0] : toBound.toByteArray();
     }
 
     @Nullable
@@ -103,15 +61,11 @@ public class PartitionInfo {
                 active == that.active &&
                 Objects.equals(childPartitionIds, that.childPartitionIds) &&
                 Objects.equals(parentPartitionIds, that.parentPartitionIds) &&
-                Objects.equals(partitionStats, that.partitionStats) &&
-                keyRange == that.keyRange &&
-                Objects.equals(fromBound, that.fromBound) &&
-                Objects.equals(toBound, that.toBound);
+                Objects.equals(partitionStats, that.partitionStats);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(partitionId, active, childPartitionIds, parentPartitionIds, partitionStats,
-                keyRange, fromBound, toBound);
+        return Objects.hash(partitionId, active, childPartitionIds, parentPartitionIds, partitionStats);
     }
 }

@@ -1,6 +1,5 @@
 package tech.ydb.core.impl;
 
-import java.time.Duration;
 import java.util.Collections;
 import java.util.concurrent.ScheduledExecutorService;
 
@@ -23,7 +22,6 @@ public class SingleChannelTransport extends BaseGrpcTransport {
     private final AuthCallOptions callOptions;
     private final GrpcChannel channel;
     private final String database;
-    private final Duration channelShutdownTimeout;
     private final ScheduledExecutorService scheduler;
 
     public SingleChannelTransport(GrpcTransportBuilder builder) {
@@ -33,8 +31,7 @@ public class SingleChannelTransport extends BaseGrpcTransport {
         logger.info("creating single channel transport with endpoint {}", serverEndpoint);
 
         this.database = Strings.nullToEmpty(builder.getDatabase());
-        this.channelShutdownTimeout = builder.getChannelShutdownTimeout();
-        this.channel = new GrpcChannel(serverEndpoint, channelFactory, channelShutdownTimeout);
+        this.channel = new GrpcChannel(serverEndpoint, channelFactory);
         this.scheduler = builder.getSchedulerFactory().get();
         this.callOptions = new AuthCallOptions(
                 scheduler, Collections.singletonList(serverEndpoint), channelFactory, builder
@@ -55,7 +52,7 @@ public class SingleChannelTransport extends BaseGrpcTransport {
     protected void shutdown() {
         channel.shutdown();
         callOptions.close();
-        YdbSchedulerFactory.shutdownScheduler(scheduler, channelShutdownTimeout.plusSeconds(5));
+        YdbSchedulerFactory.shutdownScheduler(scheduler);
     }
 
     @Override

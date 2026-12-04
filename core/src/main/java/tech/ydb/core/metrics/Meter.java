@@ -1,6 +1,5 @@
 package tech.ydb.core.metrics;
 
-import java.util.List;
 import java.util.function.Consumer;
 
 import io.grpc.ExperimentalApi;
@@ -17,18 +16,7 @@ public interface Meter {
         return LongCounter.NOOP;
     }
 
-    /**
-     * Creates a histogram of durations in seconds. {@link OpenTelemetryMeter} uses the OpenTelemetry database
-     * semantic conventions latency bucket boundaries.
-     */
     default DoubleHistogram createHistogram(String name, String unit, String description) {
-        return DoubleHistogram.NOOP;
-    }
-
-    /**
-     * Creates a histogram with recommended explicit bucket boundaries.
-     */
-    default DoubleHistogram createHistogram(String name, String unit, String description, List<Double> buckets) {
         return DoubleHistogram.NOOP;
     }
 

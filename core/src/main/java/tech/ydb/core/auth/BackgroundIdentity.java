@@ -5,7 +5,6 @@ import java.time.Instant;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
@@ -19,10 +18,6 @@ import org.slf4j.LoggerFactory;
  */
 public class BackgroundIdentity implements tech.ydb.auth.AuthIdentity {
     private static final Logger logger = LoggerFactory.getLogger(BackgroundIdentity.class);
-
-    // Max backoff will be random delay from 28.8s to 57.6s
-    private static final long RETRY_BACKOFF_MS = 450;
-    private static final long RETRY_CEILING = 6;
 
     public interface Rpc extends AutoCloseable {
         class Token {
@@ -90,12 +85,6 @@ public class BackgroundIdentity implements tech.ydb.auth.AuthIdentity {
         return state.get().validate(clock.instant()).token();
     }
 
-    private static Instant nextRetry(Instant now, int retryNumber) {
-        int slots = 1 << Math.min(retryNumber, RETRY_CEILING);
-        long delay = RETRY_BACKOFF_MS * slots;
-        return now.plusMillis(delay + ThreadLocalRandom.current().nextLong(delay));
-    }
-
     private <T> T unwrap(CompletableFuture<T> future) {
         try {
             return future.get(rpc.getTimeoutSeconds(), TimeUnit.SECONDS);
@@ -154,12 +143,10 @@ public class BackgroundIdentity implements tech.ydb.auth.AuthIdentity {
 
     private class BackgroundLogin implements State {
         private final Rpc.Token token;
-        private final int retryNumber;
         private final CompletableFuture<State> future = new CompletableFuture<>();
 
-        BackgroundLogin(Rpc.Token token, int retryNumber) {
+        BackgroundLogin(Rpc.Token token) {
             this.token = token;
-            this.retryNumber = retryNumber;
         }
 
         @Override
@@ -168,10 +155,7 @@ public class BackgroundIdentity implements tech.ydb.auth.AuthIdentity {
                 if (nextToken != null) {
                     future.complete(new LoggedInState(nextToken));
                 } else {
-                    // retry background login after a delay counted from the failure moment,
-                    // every getToken() would retry it immediately otherwise
-                    Instant nextUpdateAt = nextRetry(clock.instant(), retryNumber);
-                    future.complete(new LoggedInState(token, nextUpdateAt, retryNumber + 1));
+                    future.completeExceptionally(th);
                 }
             });
         }
@@ -183,8 +167,17 @@ public class BackgroundIdentity implements tech.ydb.auth.AuthIdentity {
 
         @Override
         public State validate(Instant now) {
+            if (future.isCompletedExceptionally()) {
+                if (now.isAfter(token.expiredAt())) {
+                    // If token had already expired, switch to sync mode and wait for finishing
+                    return updateState(this, new SyncLogin()).validate(now);
+                }
+                // else retry background login
+                return updateState(this, new BackgroundLogin(token));
+            }
+
             if (future.isDone()) {
-                return updateState(this, future.join()).validate(now);
+                return updateState(this, future.join());
             }
 
             return this;
@@ -193,25 +186,13 @@ public class BackgroundIdentity implements tech.ydb.auth.AuthIdentity {
 
     private class LoggedInState implements State {
         private final Rpc.Token token;
-        private final Instant updateAt;
-        private final int failedUpdates;
 
         LoggedInState(Rpc.Token token) {
-            this(token, token.updateAt(), 0);
-        }
-
-        LoggedInState(Rpc.Token token, Instant updateAt, int failedUpdates) {
             this.token = token;
-            this.updateAt = updateAt;
-            this.failedUpdates = failedUpdates;
         }
 
         @Override
-        public void init() {
-            if (failedUpdates > 0) {
-                logger.warn("background token update failed {} time(s), next attempt at {}", failedUpdates, updateAt);
-            }
-        }
+        public void init() { }
 
         @Override
         public String token() {
@@ -224,8 +205,8 @@ public class BackgroundIdentity implements tech.ydb.auth.AuthIdentity {
                 // If token had already expired, switch to sync mode and wait for finishing
                 return updateState(this, new SyncLogin()).validate(now);
             }
-            if (now.isAfter(updateAt)) {
-                return updateState(this, new BackgroundLogin(token, failedUpdates));
+            if (now.isAfter(token.updateAt())) {
+                return updateState(this, new BackgroundLogin(token));
             }
             return this;
         }
