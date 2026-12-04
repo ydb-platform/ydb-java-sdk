@@ -12,13 +12,11 @@ import tech.ydb.core.metrics.Meter;
 public final class OperationMetrics {
     private final LongCounter failed;
     private final Attr database;
-    private final Attr endpoint;
 
-    public OperationMetrics(Meter meter, String database, String endpoint) {
+    public OperationMetrics(Meter meter, String database) {
         this.failed = meter.createCounter("ydb.client.operation.failed", "{operation}",
                 "The number of unsuccessful operation attempts.");
         this.database = Attr.of("database", database);
-        this.endpoint = Attr.of("endpoint", endpoint);
     }
 
     public <T> CompletableFuture<Result<T>> onResult(String operation, CompletableFuture<Result<T>> future) {
@@ -35,6 +33,6 @@ public final class OperationMetrics {
             return;
         }
         StatusCode code = th == null ? status.getCode() : StatusCode.CLIENT_INTERNAL_ERROR;
-        failed.add(1, database, endpoint, Attr.of("operation.name", operation), Attr.of("status_code", code.name()));
+        failed.add(1, database, Attr.of("operation.name", operation), Attr.of("status_code", code.name()));
     }
 }

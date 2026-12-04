@@ -50,10 +50,6 @@ public interface TableRpc extends AutoCloseable {
 
     String getDatabase();
 
-    default String getEndpoint() {
-        return "";
-    }
-
     ScheduledExecutorService getScheduler();
 
     default Tracer getTracer() {

@@ -38,7 +38,6 @@ public class SessionImplAttachHintTest {
     static {
         when(DUMMY_TRANSPORT.getTracer()).thenReturn(NoopTracer.getInstance());
         when(DUMMY_TRANSPORT.getDatabase()).thenReturn("/local");
-        when(DUMMY_TRANSPORT.getEndpoint()).thenReturn("localhost:2136");
     }
 
     @Test

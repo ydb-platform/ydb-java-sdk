@@ -117,7 +117,6 @@ public class PoolMetricsTest {
     public void queryAndTableClientsUseSameClosedCounter() {
         GrpcTransport transport = mock(GrpcTransport.class);
         when(transport.getDatabase()).thenReturn("/local");
-        when(transport.getEndpoint()).thenReturn("localhost:2136");
         when(transport.getScheduler()).thenReturn(scheduler);
         when(transport.getTracer()).thenReturn(NoopTracer.getInstance());
 
@@ -468,7 +467,6 @@ public class PoolMetricsTest {
         verify(counters.get(OPERATION_FAILED)).add(
                 eq(1L),
                 argThat(a -> a.getKey().equals("database") && a.getValue().equals("/local")),
-                argThat(a -> a.getKey().equals("endpoint") && a.getValue().equals("localhost:2136")),
                 argThat(a -> a.getKey().equals("operation.name") && a.getValue().equals(operation)),
                 argThat(a -> a.getKey().equals("status_code") && a.getValue().equals(status))
         );
@@ -483,7 +481,6 @@ public class PoolMetricsTest {
     static {
         when(DUMMY_TRANSPORT.getTracer()).thenReturn(NoopTracer.getInstance());
         when(DUMMY_TRANSPORT.getDatabase()).thenReturn("/local");
-        when(DUMMY_TRANSPORT.getEndpoint()).thenReturn("localhost:2136");
     }
 
     private static final class TestRpc extends QueryServiceRpc {

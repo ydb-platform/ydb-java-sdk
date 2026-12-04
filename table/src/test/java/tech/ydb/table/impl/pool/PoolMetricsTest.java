@@ -276,7 +276,6 @@ public class PoolMetricsTest extends FutureHelper {
         verify(counters.get(OPERATION_FAILED)).add(
                 eq(1L),
                 argThat(a -> a.getKey().equals("database") && a.getValue().isEmpty()),
-                argThat(a -> a.getKey().equals("endpoint") && a.getValue().isEmpty()),
                 argThat(a -> a.getKey().equals("operation.name") && a.getValue().equals(operation)),
                 argThat(a -> a.getKey().equals("status_code") && a.getValue().equals(status))
         );

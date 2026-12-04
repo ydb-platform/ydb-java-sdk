@@ -73,7 +73,7 @@ public class SessionPool implements AutoCloseable {
         this.scheduler = rpc.getScheduler();
         this.queue = new WaitingQueue<>(new Handler(rpc, keepQueryText), options.getMaxSize());
         this.metrics = new PoolMetrics(meter, "table", poolName, queue, this.minSize);
-        this.operations = new OperationMetrics(meter, rpc.getDatabase(), rpc.getEndpoint());
+        this.operations = new OperationMetrics(meter, rpc.getDatabase());
         Observability.reportMetricsUsage(meter);
 
         KeepAliveTask keepAlive = new KeepAliveTask(options);

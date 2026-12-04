@@ -58,7 +58,7 @@ class QueryServiceRpc {
     QueryServiceRpc(GrpcTransport transport, Meter meter) {
         this.transport = transport;
         this.trace = transport.getTracer();
-        this.metrics = new OperationMetrics(meter, transport.getDatabase(), transport.getEndpoint());
+        this.metrics = new OperationMetrics(meter, transport.getDatabase());
     }
 
     Span startSpan(String spanName) {
