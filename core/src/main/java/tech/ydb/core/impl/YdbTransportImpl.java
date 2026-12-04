@@ -37,7 +37,6 @@ public class YdbTransportImpl extends BaseGrpcTransport {
     private final AuthCallOptions callOptions;
     private final EndpointPool endpointPool;
     private final GrpcChannelPool channelPool;
-    private final Duration channelShutdownTimeout;
     private final YdbDiscovery discovery;
     private final Tracer tracer;
 
@@ -56,10 +55,8 @@ public class YdbTransportImpl extends BaseGrpcTransport {
         this.scheduler = builder.getSchedulerFactory().get();
         this.callOptions = new AuthCallOptions(scheduler, Collections.singletonList(serverEndpoint),
                 channelFactory, builder);
-        this.channelPool = new GrpcChannelPool(channelFactory, scheduler, builder.getChannelShutdownTimeout());
+        this.channelPool = new GrpcChannelPool(channelFactory, scheduler);
         this.endpointPool = new EndpointPool(balancingSettings);
-        this.channelShutdownTimeout = builder.getChannelShutdownTimeout();
-
         DiscoveryHandler handler = new DiscoveryHandler(builder.getBuildInfo());
         this.discovery = new YdbDiscovery(handler, scheduler, database, discoveryTimeout);
     }
@@ -87,7 +84,7 @@ public class YdbTransportImpl extends BaseGrpcTransport {
         channelPool.shutdown();
         callOptions.close();
 
-        YdbSchedulerFactory.shutdownScheduler(scheduler, channelShutdownTimeout.plusSeconds(5));
+        YdbSchedulerFactory.shutdownScheduler(scheduler);
     }
 
     @Override
@@ -159,13 +156,7 @@ public class YdbTransportImpl extends BaseGrpcTransport {
         public GrpcTransport createDiscoveryTransport() {
             String buildInfo = Observability.getDiscoveryBuildInfo(baseBuildInfo);
             return new FixedCallOptionsTransport(
-                    scheduler,
-                    callOptions,
-                    database,
-                    buildInfo,
-                    Duration.ofSeconds(1), // discovery transport must not use long-life calls
-                    serverEndpoint,
-                    channelFactory
+                    scheduler, callOptions, database, buildInfo, serverEndpoint, channelFactory
             );
         }
     }
