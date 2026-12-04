@@ -357,9 +357,9 @@ public class ValuesReadTest {
 
         Assert.assertEquals(StatusCode.GENERIC_ERROR, invalid.getCode());
         Issue[] issues = invalid.getIssues();
-        Assert.assertEquals(2, issues.length);
-        Assert.assertEquals("Invalid value \"1969-12-31T23:59:59.999999Z\" for type Timestamp", issues[0].getMessage());
-        Assert.assertEquals("Invalid value \"2106-01-01T00:00:00.000000Z\" for type Timestamp", issues[1].getMessage());
+        Assert.assertEquals(3, issues.length);
+        Assert.assertEquals("Invalid value \"1969-12-31T23:59:59.999999Z\" for type Timestamp", issues[1].getMessage());
+        Assert.assertEquals("Invalid value \"2106-01-01T00:00:00.000000Z\" for type Timestamp", issues[2].getMessage());
 
     }
 
@@ -493,9 +493,9 @@ public class ValuesReadTest {
 
         Assert.assertEquals(StatusCode.GENERIC_ERROR, invalid.getCode());
         Issue[] issues = invalid.getIssues();
-        Assert.assertEquals(2, issues.length);
-        Assert.assertEquals("Invalid value \"-144170-01-01T00:00:00Z\" for type Timestamp64", issues[0].getMessage());
-        Assert.assertEquals("Invalid value \"148108-01-01T00:00:00.000000Z\" for type Timestamp64", issues[1].getMessage());
+        Assert.assertEquals(3, issues.length);
+        Assert.assertEquals("Invalid value \"-144170-01-01T00:00:00Z\" for type Timestamp64", issues[1].getMessage());
+        Assert.assertEquals("Invalid value \"148108-01-01T00:00:00.000000Z\" for type Timestamp64", issues[2].getMessage());
     }
 
     private void date32datetime64timestamp64interval64Assert(LocalDate date32, LocalDateTime datetime64,

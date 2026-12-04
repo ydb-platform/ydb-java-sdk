@@ -470,8 +470,8 @@ public class TableExampleTest {
 
         Status status = result.getStatus();
         Assert.assertTrue(status.isSuccess());
-        Assert.assertEquals(1, status.getIssues().length);
-        Assert.assertEquals("Symbol $unused is not used", status.getIssues()[0].getMessage());
+        Assert.assertEquals(2, status.getIssues().length);
+        Assert.assertEquals("Symbol $unused is not used", status.getIssues()[1].getMessage());
     }
 
     @Test
