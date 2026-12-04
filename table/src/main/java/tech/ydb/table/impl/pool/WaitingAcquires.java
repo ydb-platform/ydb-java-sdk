@@ -1,14 +1,17 @@
 package tech.ydb.table.impl.pool;
 
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicIntegerFieldUpdater;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiConsumer;
 
 final class WaitingAcquires<T> {
+    private final ConcurrentSkipListMap<Waiter<T>, Waiter<T>> queue = new ConcurrentSkipListMap<>();
+    private final AtomicLong sequence = new AtomicLong();
     private final AtomicInteger count = new AtomicInteger();
-
-    private Waiter<T> first;
-    private Waiter<T> last;
 
     int count() {
         return count.get();
@@ -18,96 +21,67 @@ final class WaitingAcquires<T> {
         return count.compareAndSet(expectedCount, expectedCount + 1);
     }
 
-    void releaseReservation() {
-        count.decrementAndGet();
+    void releaseReservation(Waiter<T> waiter) {
+        if (waiter.release()) {
+            count.decrementAndGet();
+        }
     }
 
     Waiter<T> newWaiter(CompletableFuture<T> acquire) {
-        return new Waiter<>(this, acquire);
+        return new Waiter<>(this, acquire, sequence.getAndIncrement());
     }
 
-    synchronized void offerLast(Waiter<T> waiter) {
-        if (waiter.linked) {
-            unlink(waiter);
-        }
-        waiter.previous = last;
-        waiter.next = null;
-        waiter.linked = true;
-        if (last == null) {
-            first = waiter;
-        } else {
-            last.next = waiter;
-        }
-        last = waiter;
+    void offer(Waiter<T> waiter) {
+        // The waiter is also the key, so enqueue does not need to box the sequence number.
+        queue.put(waiter, waiter);
     }
 
-    synchronized void offerFirst(Waiter<T> waiter) {
-        if (waiter.linked) {
-            unlink(waiter);
-        }
-        waiter.previous = null;
-        waiter.next = first;
-        waiter.linked = true;
-        if (first == null) {
-            last = waiter;
-        } else {
-            first.previous = waiter;
-        }
-        first = waiter;
+    Waiter<T> pollFirst() {
+        Map.Entry<Waiter<T>, Waiter<T>> entry = queue.pollFirstEntry();
+        return entry == null ? null : entry.getValue();
     }
 
-    synchronized Waiter<T> pollFirst() {
-        if (first == null) {
-            return null;
-        }
-        Waiter<T> waiter = first;
-        unlink(waiter);
-        // Polling only unlinks; callers decide when to release the reservation.
-        return waiter;
-    }
-
-    synchronized boolean remove(Waiter<T> waiter) {
-        if (!waiter.linked) {
+    boolean remove(Waiter<T> waiter) {
+        if (!queue.remove(waiter, waiter)) {
             return false;
         }
-        unlink(waiter);
-        count.decrementAndGet();
+        releaseReservation(waiter);
         return true;
     }
 
-    private void unlink(Waiter<T> waiter) {
-        Waiter<T> previous = waiter.previous;
-        Waiter<T> next = waiter.next;
-        if (previous == null) {
-            first = next;
-        } else {
-            previous.next = next;
-        }
-        if (next == null) {
-            last = previous;
-        } else {
-            next.previous = previous;
-        }
-        waiter.previous = null;
-        waiter.next = null;
-        waiter.linked = false;
-    }
+    static final class Waiter<T> implements Comparable<Waiter<T>>, BiConsumer<T, Throwable> {
+        @SuppressWarnings("rawtypes")
+        private static final AtomicIntegerFieldUpdater<Waiter> RELEASED =
+                AtomicIntegerFieldUpdater.newUpdater(Waiter.class, "released");
 
-    static final class Waiter<T> implements BiConsumer<T, Throwable> {
         private final WaitingAcquires<T> owner;
         final CompletableFuture<T> acquire;
-        private Waiter<T> previous;
-        private Waiter<T> next;
-        private boolean linked;
+        private final long order;
+        private volatile int released;
 
-        private Waiter(WaitingAcquires<T> owner, CompletableFuture<T> acquire) {
+        private Waiter(WaitingAcquires<T> owner, CompletableFuture<T> acquire, long order) {
             this.owner = owner;
             this.acquire = acquire;
+            this.order = order;
+        }
+
+        private boolean release() {
+            return released == 0 && RELEASED.compareAndSet(this, 0, 1);
+        }
+
+        @Override
+        public int compareTo(Waiter<T> other) {
+            return Long.compareUnsigned(order, other.order);
         }
 
         @Override
         public void accept(T object, Throwable error) {
-            owner.remove(this);
+            if (released == 0) {
+                // A resize can temporarily detach this waiter. Completion still frees its slot.
+                if (!owner.remove(this)) {
+                    owner.releaseReservation(this);
+                }
+            }
         }
     }
 }

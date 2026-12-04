@@ -245,7 +245,7 @@ public class WaitingQueue<T> implements AutoCloseable {
             }
 
             WaitingAcquires.Waiter<T> waiter = waitingAcquires.newWaiter(acquire);
-            waitingAcquires.offerLast(waiter);
+            waitingAcquires.offer(waiter);
             acquire.whenComplete(waiter);
             // close() can run after the count is reserved but before this offer.
             // In that case clear() cannot see the new entry, so clean it here.
@@ -267,7 +267,7 @@ public class WaitingQueue<T> implements AutoCloseable {
             WaitingAcquires.Waiter<T> waiter = waitingAcquires.pollFirst();
             while (waiter != null) {
                 guard.init();
-                waitingAcquires.releaseReservation();
+                waitingAcquires.releaseReservation(waiter);
                 if (safeAcquireObject(waiter.acquire, object) && !guard.isBroken()) {
                     return true;
                 }
@@ -286,16 +286,19 @@ public class WaitingQueue<T> implements AutoCloseable {
 
         WaitingAcquires.Waiter<T> waiter = waitingAcquires.pollFirst();
         while (waiter != null && waiter.acquire.isDone()) {
-            waitingAcquires.releaseReservation();
+            waitingAcquires.releaseReservation(waiter);
             waiter = waitingAcquires.pollFirst();
         }
 
         if (waiter != null) {
             if (tryToCreateNewPending(waiter.acquire)) {
-                waitingAcquires.releaseReservation();
+                waitingAcquires.releaseReservation(waiter);
+            } else if (waiter.acquire.isDone()) {
+                waitingAcquires.releaseReservation(waiter);
             } else {
-                waitingAcquires.offerFirst(waiter);
-                // The future might have completed while it was temporarily removed from the deque.
+                // Keep the original order when returning an older waiter after a resize.
+                waitingAcquires.offer(waiter);
+                // The future might have completed while it was temporarily removed.
                 // Its completion handler cannot remove it in that interval.
                 if (waiter.acquire.isDone()) {
                     waitingAcquires.remove(waiter);
@@ -316,7 +319,7 @@ public class WaitingQueue<T> implements AutoCloseable {
 
         WaitingAcquires.Waiter<T> waiting = waitingAcquires.pollFirst();
         while (waiting != null) {
-            waitingAcquires.releaseReservation();
+            waitingAcquires.releaseReservation(waiting);
             waiting.acquire.completeExceptionally(new CancellationException("Queue is already closed"));
             waiting = waitingAcquires.pollFirst();
         }

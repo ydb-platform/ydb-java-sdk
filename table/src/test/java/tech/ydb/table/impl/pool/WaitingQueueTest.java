@@ -695,6 +695,63 @@ public class WaitingQueueTest extends FutureHelper {
     }
 
     @Test
+    public void cancellationWhileResizeHasDequeuedWaiterFreesSlot() throws Exception {
+        ResourceHandler rs = new ResourceHandler();
+        ExecutorService worker = Executors.newSingleThreadExecutor();
+        try (WaitingQueue<Resource> queue = new WaitingQueue<>(rs, 1, 1)) {
+            CompletableFuture<Resource> first = pendingFuture(acquire(queue));
+            rs.completeNext();
+            Resource held = pendingIsReady(first);
+
+            AtomicReference<Thread> resizeThread = new AtomicReference<>();
+            CompletableFuture<Void> detached = new CompletableFuture<>();
+            CountDownLatch resumeResize = new CountDownLatch(1);
+            CompletableFuture<Resource> waiting = new CompletableFuture<Resource>() {
+                @Override
+                public boolean isDone() {
+                    // This is the first check after updateLimits has detached the oldest waiter.
+                    if (Thread.currentThread() == resizeThread.get() && detached.complete(null)) {
+                        try {
+                            Assert.assertTrue("Resize did not resume", resumeResize.await(5, TimeUnit.SECONDS));
+                        } catch (InterruptedException ex) {
+                            Thread.currentThread().interrupt();
+                            throw new AssertionError(ex);
+                        }
+                    }
+                    return super.isDone();
+                }
+            };
+            queue.acquire(waiting);
+            exceptionallyFuture(acquire(queue), LIMIT_EXCEEDED);
+
+            Future<?> resize = worker.submit(() -> {
+                resizeThread.set(Thread.currentThread());
+                queue.updateLimits(1, 1);
+            });
+            CompletableFuture<Resource> replacement;
+            try {
+                detached.get(5, TimeUnit.SECONDS);
+                Assert.assertTrue(waiting.cancel(false));
+                replacement = new CompletableFuture<>();
+                queue.acquire(replacement);
+                Assert.assertFalse("The replacement should wait for the checked-out resource: " + replacement,
+                        replacement.isDone());
+                exceptionallyFuture(acquire(queue), LIMIT_EXCEEDED);
+            } finally {
+                resumeResize.countDown();
+            }
+            resize.get(5, TimeUnit.SECONDS);
+
+            queue.release(held);
+            Assert.assertSame(held, pendingIsReady(replacement));
+            check(queue).waitingsCount(0);
+            queue.delete(held);
+        } finally {
+            worker.shutdownNow();
+        }
+    }
+
+    @Test
     public void updateLimitsDequeuesOldestWaiterAtFrontTest() {
         ResourceHandler rs = new ResourceHandler();
         WaitingQueue<Resource> queue = new WaitingQueue<>(rs, 2, 2);
