@@ -35,6 +35,7 @@ import tech.ydb.proto.query.YdbQuery;
 import tech.ydb.query.QueryClient;
 import tech.ydb.query.QuerySession;
 import tech.ydb.query.QueryStream;
+import tech.ydb.query.QueryTransaction;
 import tech.ydb.query.result.QueryInfo;
 import tech.ydb.table.TableClient;
 
@@ -57,12 +58,12 @@ public class PoolMetricsTest {
     private static final Duration IDLE = Duration.ofMinutes(5);
     private static final String POOL = "my-pool";
     private static final String PREFIX = "ydb.query.session.";
+    private static final String OPERATION_FAILED = "ydb.client.operation.failed";
 
     private final Clock clock = Clock.fixed(java.time.Instant.parse("2022-07-01T00:00:00.000Z"), ZoneId.of("UTC"));
     private final ScheduledExecutorService scheduler = mock(ScheduledExecutorService.class);
-    private final TestRpc rpc = new TestRpc();
-
     private final Meter meter = mock(Meter.class);
+    private TestRpc rpc;
     private final DoubleHistogram createTime = mock(DoubleHistogram.class);
     private final Map<String, LongCounter> counters = new HashMap<>();
     private final Map<String, Consumer<LongMeasurement>> gauges = new HashMap<>();
@@ -91,6 +92,7 @@ public class PoolMetricsTest {
             gauges.put(name, inv.getArgument(3));
             return (MetricRegistration) () -> gauges.remove(name);
         }).when(meter).registerLongGauge(anyString(), any(), any(), any());
+        rpc = new TestRpc(meter);
     }
 
     @Test
@@ -114,6 +116,7 @@ public class PoolMetricsTest {
     @Test
     public void queryAndTableClientsUseSameClosedCounter() {
         GrpcTransport transport = mock(GrpcTransport.class);
+        when(transport.getDatabase()).thenReturn("/local");
         when(transport.getScheduler()).thenReturn(scheduler);
         when(transport.getTracer()).thenReturn(NoopTracer.getInstance());
 
@@ -152,6 +155,37 @@ public class PoolMetricsTest {
             verify(counter("created"), never()).add(anyLong(), any());
             verify(counter("acquired"), never()).add(anyLong(), any());
         }
+
+        verifyOperationFailed("CreateSession", "OVERLOADED");
+        verifyNoMoreInteractions(counters.get(OPERATION_FAILED));
+    }
+
+    @Test
+    public void failedOperationsRecordOperationFailedCounter() {
+        try (SessionPool pool = createPool(0, 2)) {
+            QuerySession session = acquireReady(pool);
+
+            CompletableFuture<Result<QueryInfo>> success = session.createQuery("SELECT 1", TxMode.NONE).execute();
+            rpc.completeQuery(Status.SUCCESS);
+            Assert.assertTrue(success.join().isSuccess());
+
+            CompletableFuture<Result<QueryInfo>> query = session.createQuery("SELECT 1", TxMode.NONE).execute();
+            rpc.sendQueryMessage(StatusIds.StatusCode.SCHEME_ERROR);
+            rpc.completeQuery(Status.SUCCESS);
+            Assert.assertFalse(query.join().isSuccess());
+
+            QueryTransaction commitTx = session.beginTransaction(TxMode.SERIALIZABLE_RW).join().getValue();
+            Assert.assertFalse(commitTx.commit().join().isSuccess());
+
+            QueryTransaction rollbackTx = session.beginTransaction(TxMode.SERIALIZABLE_RW).join().getValue();
+            Assert.assertFalse(rollbackTx.rollback().join().isSuccess());
+            session.close();
+        }
+
+        verifyOperationFailed("ExecuteQuery", "SCHEME_ERROR");
+        verifyOperationFailed("Commit", "ABORTED");
+        verifyOperationFailed("Rollback", "ABORTED");
+        verifyNoMoreInteractions(counters.get(OPERATION_FAILED));
     }
 
     @Test
@@ -429,6 +463,15 @@ public class PoolMetricsTest {
         verifyNoMoreInteractions(counter("closed"));
     }
 
+    private void verifyOperationFailed(String operation, String status) {
+        verify(counters.get(OPERATION_FAILED)).add(
+                eq(1L),
+                argThat(a -> a.getKey().equals("database") && a.getValue().equals("/local")),
+                argThat(a -> a.getKey().equals("operation.name") && a.getValue().equals(operation)),
+                argThat(a -> a.getKey().equals("status_code") && a.getValue().equals(status))
+        );
+    }
+
     private static boolean attr(Attr attr, String shortKey, String value) {
         return attr.getKey().equals(PREFIX + shortKey) && attr.getValue().equals(value);
     }
@@ -437,6 +480,7 @@ public class PoolMetricsTest {
 
     static {
         when(DUMMY_TRANSPORT.getTracer()).thenReturn(NoopTracer.getInstance());
+        when(DUMMY_TRANSPORT.getDatabase()).thenReturn("/local");
     }
 
     private static final class TestRpc extends QueryServiceRpc {
@@ -448,8 +492,29 @@ public class PoolMetricsTest {
         private TestAttachStream attachStream;
         private TestQueryStream queryStream;
 
-        TestRpc() {
-            super(DUMMY_TRANSPORT);
+        TestRpc(Meter meter) {
+            super(DUMMY_TRANSPORT, meter);
+        }
+
+        @Override
+        public CompletableFuture<Result<YdbQuery.BeginTransactionResponse>> beginTransaction(
+                YdbQuery.BeginTransactionRequest request, GrpcRequestSettings settings) {
+            return CompletableFuture.completedFuture(Result.success(YdbQuery.BeginTransactionResponse.newBuilder()
+                    .setStatus(StatusIds.StatusCode.SUCCESS)
+                    .setTxMeta(YdbQuery.TransactionMeta.newBuilder().setId("tx-" + ids.incrementAndGet()))
+                    .build()));
+        }
+
+        @Override
+        public CompletableFuture<Result<YdbQuery.CommitTransactionResponse>> commitTransaction(
+                YdbQuery.CommitTransactionRequest request, GrpcRequestSettings settings) {
+            return CompletableFuture.completedFuture(Result.fail(Status.of(StatusCode.ABORTED)));
+        }
+
+        @Override
+        public CompletableFuture<Result<YdbQuery.RollbackTransactionResponse>> rollbackTransaction(
+                YdbQuery.RollbackTransactionRequest request, GrpcRequestSettings settings) {
+            return CompletableFuture.completedFuture(Result.fail(Status.of(StatusCode.ABORTED)));
         }
 
         @Override

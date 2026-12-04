@@ -297,7 +297,8 @@ class SessionPool implements AutoCloseable {
                 try (Scope ignored = createSpan.makeCurrent()) {
                     return Span.endOnResult(
                             createSpan,
-                            SessionImpl.createSession(rpc, CREATE_SETTINGS, true, createSpan)
+                            rpc.getMetrics().onResult("CreateSession",
+                                    SessionImpl.createSession(rpc, CREATE_SETTINGS, true, createSpan))
                     )
                             .thenCompose(r -> {
                                 metrics.onCreateTime(System.nanoTime() - startNanos);

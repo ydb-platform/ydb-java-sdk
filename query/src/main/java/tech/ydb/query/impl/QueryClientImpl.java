@@ -28,7 +28,7 @@ public class QueryClientImpl implements QueryClient {
         String poolName = builder.sessionPoolName != null ? builder.sessionPoolName : builder.transport.getDatabase();
         this.pool = new SessionPool(
                 Clock.systemUTC(),
-                new QueryServiceRpc(builder.transport),
+                new QueryServiceRpc(builder.transport, builder.meter),
                 builder.transport.getScheduler(),
                 builder.sessionPoolMinSize,
                 builder.sessionPoolMaxSize,

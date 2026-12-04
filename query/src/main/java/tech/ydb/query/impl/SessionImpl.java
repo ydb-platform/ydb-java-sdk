@@ -286,7 +286,8 @@ abstract class SessionImpl implements QuerySession {
                 .setSessionId(sessionId)
                 .setTxId(txId)
                 .build();
-        return rpc.commitTransaction(request, makeOptions(settings, span).build()).thenApply(Result::getStatus);
+        return rpc.getMetrics().onStatus("Commit",
+                rpc.commitTransaction(request, makeOptions(settings, span).build()).thenApply(Result::getStatus));
     }
 
     CompletableFuture<Status> rollbackById(String txId, RollbackTransactionSettings settings, Span span) {
@@ -294,7 +295,8 @@ abstract class SessionImpl implements QuerySession {
                 .setSessionId(sessionId)
                 .setTxId(txId)
                 .build();
-        return rpc.rollbackTransaction(request, makeOptions(settings, span).build()).thenApply(Result::getStatus);
+        return rpc.getMetrics().onStatus("Rollback",
+                rpc.rollbackTransaction(request, makeOptions(settings, span).build()).thenApply(Result::getStatus));
     }
 
     GrpcReadStream<YdbQuery.ExecuteQueryResponsePart> createGrpcStream(
@@ -422,7 +424,7 @@ abstract class SessionImpl implements QuerySession {
                         }
                     });
 
-            return Span.endOnResult(span, result);
+            return Span.endOnResult(span, rpc.getMetrics().onResult("ExecuteQuery", result));
         }
 
         @Override
@@ -614,7 +616,7 @@ abstract class SessionImpl implements QuerySession {
                                 new RuntimeException("Transaction commit failed with exception", th));
                     }
                 }));
-                return Span.endOnResult(span, result);
+                return Span.endOnResult(span, rpc.getMetrics().onResult("Commit", result));
             }
         }
 
@@ -635,7 +637,8 @@ abstract class SessionImpl implements QuerySession {
                     .setTxId(transactionId)
                     .build();
             try (Scope ignored = span.makeCurrent()) {
-                return Span.endOnResult(span, rpc.rollbackTransaction(request, makeOptions(settings, span).build()))
+                return Span.endOnResult(span, rpc.getMetrics().onResult("Rollback",
+                                rpc.rollbackTransaction(request, makeOptions(settings, span).build())))
                         .thenApply(result -> {
                             updateSessionState(result.getStatus());
                             if (!txId.compareAndSet(transactionId, null)) {
