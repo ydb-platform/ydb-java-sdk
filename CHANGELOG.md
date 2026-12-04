@@ -1,18 +1,6 @@
-* Query: allowed null operation name in SessionRetryContext, retry metrics are reported without `operation.name` attribute
-* Table: allowed null operation name in SessionRetryContext, retry metrics are reported without `operation.name` attribute
-
-## 2.5.1 ##
 * Core: added opt-in PRIMARY/PROMOTED Bridge pile preference with synchronized-pile fallback
 * Core: added Meter histograms with explicit bucket boundaries, OpenTelemetryMeter uses OpenTelemetry database latency boundaries by default
 * Table/Query: removed canceled or timed-out session acquires from the waiting queue immediately
-* Table/Query: added session-pool acquire duration and bounded failure-reason metrics
-* Core: added Meter histograms with explicit bucket boundaries, OpenTelemetryMeter uses OpenTelemetry database latency boundaries by default
-* Core: added GrpcTransportBuilder.withChannelShutdownTimeout option
-* Core: added backoff with jitter to background token refresh retries
-* Core: updated metrics schema version to 0.3.0
-* Query: added `ydb.client.retry.duration` and `ydb.client.retry.attempts` metrics and operation name to SessionRetryContext
-* Table: added `ydb.client.retry.duration` and `ydb.client.retry.attempts` metrics and operation name to SessionRetryContext
-* Topic: added partition key ranges to PartitionInfo
 
 ## 2.5.0 ##
 * Core: upgraded to grpc-java v1.82.4
