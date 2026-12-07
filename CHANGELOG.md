@@ -1,3 +1,5 @@
+* Core: added long polling of endpoint discovery, it is used automatically when the server returns a snapshot hash and can be disabled by GrpcTransportBuilder.withDiscoveryLongPolling(false)
+* Core: updated ydb-proto-api to 1.11.0
 * Query: allowed null operation name in SessionRetryContext, retry metrics are reported without `operation.name` attribute
 * Table: allowed null operation name in SessionRetryContext, retry metrics are reported without `operation.name` attribute
 

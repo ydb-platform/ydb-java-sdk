@@ -9,6 +9,7 @@ import java.util.concurrent.CompletionException;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
+import com.google.protobuf.ByteString;
 import io.grpc.ConnectivityState;
 import io.grpc.ManagedChannel;
 import org.junit.Assert;
@@ -23,6 +24,7 @@ import tech.ydb.core.impl.auth.AuthCallOptions;
 import tech.ydb.core.impl.pool.EndpointRecord;
 import tech.ydb.core.impl.pool.ManagedChannelFactory;
 import tech.ydb.core.impl.pool.Piles;
+import tech.ydb.proto.discovery.DiscoveryProtos;
 import tech.ydb.proto.discovery.v1.DiscoveryServiceGrpc;
 
 
@@ -83,7 +85,7 @@ public class YdbDiscoveryTest {
 
         scheduler.hasNoTasks();
 
-        YdbDiscovery discovery = new YdbDiscovery(new TestHandler(), scheduler, "/base", Duration.ofMillis(100));
+        YdbDiscovery discovery = new YdbDiscovery(new TestHandler(), scheduler, "/base", Duration.ofMillis(100), true);
         discovery.start();
 
         verifyDiscoveryCount(0);
@@ -112,7 +114,7 @@ public class YdbDiscoveryTest {
 
         scheduler.hasNoTasks();
 
-        YdbDiscovery discovery = new YdbDiscovery(handler, scheduler, "/forcing", Duration.ofMillis(100));
+        YdbDiscovery discovery = new YdbDiscovery(handler, scheduler, "/forcing", Duration.ofMillis(100), true);
 
         discovery.start();
         // first discovery
@@ -155,7 +157,7 @@ public class YdbDiscoveryTest {
 
         scheduler.hasNoTasks();
 
-        final YdbDiscovery discovery = new YdbDiscovery(new TestHandler(), scheduler, "/wait", Duration.ofMillis(500));
+        final YdbDiscovery discovery = new YdbDiscovery(new TestHandler(), scheduler, "/wait", Duration.ofMillis(500), true);
         discovery.start();
 
         scheduler.hasTasksCount(1);
@@ -202,7 +204,7 @@ public class YdbDiscoveryTest {
             }
         };
 
-        YdbDiscovery discovery = new YdbDiscovery(handler, scheduler, "/ready", Duration.ofMillis(100));
+        YdbDiscovery discovery = new YdbDiscovery(handler, scheduler, "/ready", Duration.ofMillis(100), true);
         discovery.start();
 
         // the first discovery is blocked in the endpoints handling
@@ -233,7 +235,7 @@ public class YdbDiscoveryTest {
 
         scheduler.hasNoTasks();
 
-        YdbDiscovery discovery = new YdbDiscovery(handler, scheduler, "/failed", Duration.ofMillis(100));
+        YdbDiscovery discovery = new YdbDiscovery(handler, scheduler, "/failed", Duration.ofMillis(100), true);
         discovery.start();
 
         // test not ready error
@@ -282,6 +284,88 @@ public class YdbDiscoveryTest {
         UnexpectedResultException ex5 = checkFutureException(req5, "Discovery failed", UnexpectedResultException.class);
         Assert.assertEquals(StatusCode.CLIENT_INTERNAL_ERROR, ex5.getStatus().getCode());
         Assert.assertEquals("Test io problem, code: CLIENT_INTERNAL_ERROR", ex5.getMessage());
+
+        discovery.stop();
+    }
+
+    private static ByteString sentHash(MockedCall<DiscoveryProtos.ListEndpointsRequest, ?> call) {
+        Assert.assertNotNull("discovery request must be sent", call.getLastMessage());
+        return call.getLastMessage().getSnapshotHash();
+    }
+
+    @Test
+    public void longPollingTest() {
+        ByteString h1 = ByteString.copyFromUtf8("h1");
+        ByteString h2 = ByteString.copyFromUtf8("h2");
+        EndpointRecord e1 = new EndpointRecord("localhost", 12340);
+        EndpointRecord e2 = new EndpointRecord("localhost", 12341);
+
+        MockedCall.DiscoveryCall first = MockedCall.discovery(h1, "self", e1);
+        MockedCall.DiscoveryCall changed = MockedCall.discovery(h2, "self", e1, e2);
+        MockedCall<DiscoveryProtos.ListEndpointsRequest, DiscoveryProtos.ListEndpointsResponse> unchanged
+                = MockedCall.deadlineExceeded();
+        MockedCall.DiscoveryCall regular = MockedCall.discovery(h2, "self", e1, e2);
+        MockedCall<DiscoveryProtos.ListEndpointsRequest, DiscoveryProtos.ListEndpointsResponse> waiting
+                = MockedCall.neverAnswer();
+        MockedCall.DiscoveryCall forced = MockedCall.discovery("self", e1);
+
+        Mockito.when(channel.newCall(Mockito.eq(DiscoveryServiceGrpc.getListEndpointsMethod()), Mockito.any()))
+                .thenReturn(first, changed, unchanged, regular, waiting, forced);
+
+        TestHandler handler = new TestHandler();
+        YdbDiscovery discovery = new YdbDiscovery(handler, scheduler, "/long", Duration.ofMillis(100), true);
+        discovery.start();
+
+        // the first discovery is regular, it returns the snapshot hash
+        scheduler.hasTasksCount(1).runNextTask();
+        Assert.assertEquals(ByteString.EMPTY, sentHash(first));
+        Assert.assertEquals(1, handler.endpoints.size());
+
+        // next tick and long polling request with the received hash
+        scheduler.hasTasksCount(2).runNextTask().runNextTask();
+        Assert.assertEquals(h1, sentHash(changed));
+        Assert.assertEquals(2, handler.endpoints.size());
+
+        // next tick and long polling request with the new hash, it is finished by deadline
+        scheduler.hasTasksCount(2).runNextTask().runNextTask();
+        Assert.assertEquals(h2, sentHash(unchanged));
+        verifyDiscoveryCount(3);
+
+        // only ticks until the regular discovery without hash
+        for (int idx = 0; idx < 20 && regular.getLastMessage() == null; idx++) {
+            scheduler.hasTasksCount(1).runNextTask();
+        }
+        Assert.assertEquals(ByteString.EMPTY, sentHash(regular));
+
+        // next tick and long polling request, which waits for changes
+        scheduler.hasTasksCount(2).runNextTask().runNextTask();
+        Assert.assertEquals(h2, sentHash(waiting));
+        Assert.assertFalse(waiting.getStartContext().isCancelled());
+
+        // forced discovery cancels long polling, the server without hash disables long polling
+        handler.force = true;
+        scheduler.hasTasksCount(1).runNextTask();
+        Assert.assertTrue(waiting.getStartContext().isCancelled());
+        Assert.assertEquals(ByteString.EMPTY, sentHash(forced));
+        verifyDiscoveryCount(6);
+        scheduler.hasTasksCount(1);
+
+        discovery.stop();
+    }
+
+    @Test
+    public void longPollingDisabledTest() {
+        Mockito.when(channel.newCall(Mockito.eq(DiscoveryServiceGrpc.getListEndpointsMethod()), Mockito.any()))
+                .thenReturn(MockedCall.discovery(ByteString.copyFromUtf8("h1"), "self", new EndpointRecord("localhost", 1)));
+
+        YdbDiscovery discovery = new YdbDiscovery(new TestHandler(), scheduler, "/no-long", Duration.ofMillis(100),
+                false);
+        discovery.start();
+
+        scheduler.hasTasksCount(1).runNextTask();
+        verifyDiscoveryCount(1);
+        // only the next tick, without long polling
+        scheduler.hasTasksCount(1);
 
         discovery.stop();
     }
