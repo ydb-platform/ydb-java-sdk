@@ -63,7 +63,6 @@ public class YdbDiscovery {
     private final ScheduledExecutorService scheduler;
     private final String discoveryDatabase;
     private final Duration discoveryTimeout;
-    private final boolean longPolling;
     private final ReentrantLock readyLock = new ReentrantLock();
     private final Condition readyCondition = readyLock.newCondition();
     private final AtomicReference<Context.CancellableContext> longPoll = new AtomicReference<>();
@@ -75,14 +74,12 @@ public class YdbDiscovery {
     private volatile Throwable lastException = null;
     private volatile boolean longPollFailed = false;
 
-    public YdbDiscovery(Handler handler, ScheduledExecutorService scheduler, String database, Duration timeout,
-            boolean longPolling) {
+    public YdbDiscovery(Handler handler, ScheduledExecutorService scheduler, String database, Duration timeout) {
         this.handler = handler;
         this.scheduler = scheduler;
         this.lastUpdateTime = handler.instant();
         this.discoveryDatabase = database;
         this.discoveryTimeout = timeout;
-        this.longPolling = longPolling;
     }
 
     public void start() {
@@ -167,7 +164,7 @@ public class YdbDiscovery {
     }
 
     private void startLongPoll(ByteString snapshotHash) {
-        if (!longPolling || snapshotHash.isEmpty() || isStopped) {
+        if (snapshotHash.isEmpty() || isStopped) {
             return;
         }
         if (longPollFailed) {

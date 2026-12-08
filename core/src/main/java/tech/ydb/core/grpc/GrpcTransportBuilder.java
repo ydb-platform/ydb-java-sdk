@@ -86,7 +86,6 @@ public class GrpcTransportBuilder {
     private AuthRpcProvider<? super GrpcAuthRpc> authProvider = NopAuthProvider.INSTANCE;
     private long readTimeoutMillis = 0;
     private long discoveryTimeoutMillis = 60_000;
-    private boolean discoveryLongPolling = true;
     private Duration channelShutdownTimeout = Duration.ofSeconds(5);
     private boolean useDefaultGrpcResolver = false;
     private GrpcCompression compression = GrpcCompression.NO_COMPRESSION;
@@ -191,10 +190,6 @@ public class GrpcTransportBuilder {
 
     public long getDiscoveryTimeoutMillis() {
         return discoveryTimeoutMillis;
-    }
-
-    public boolean isDiscoveryLongPolling() {
-        return discoveryLongPolling;
     }
 
     public Duration getChannelShutdownTimeout() {
@@ -362,19 +357,6 @@ public class GrpcTransportBuilder {
     public GrpcTransportBuilder withDiscoveryTimeout(long timeout, TimeUnit unit) {
         this.discoveryTimeoutMillis = unit.toMillis(timeout);
         Preconditions.checkArgument(discoveryTimeoutMillis > 0, "discoveryTimeoutMillis must be greater than 0");
-        return this;
-    }
-
-    /**
-     * Enables or disables long polling of the endpoint discovery. When it is enabled and the server supports it, the
-     * transport waits for changes of the cluster topology instead of the periodic discovery requests. Enabled by
-     * default.
-     *
-     * @param enabled true to use long polling when the server supports it
-     * @return this
-     */
-    public GrpcTransportBuilder withDiscoveryLongPolling(boolean enabled) {
-        this.discoveryLongPolling = enabled;
         return this;
     }
 

@@ -61,8 +61,7 @@ public class YdbTransportImpl extends BaseGrpcTransport {
         this.channelShutdownTimeout = builder.getChannelShutdownTimeout();
 
         DiscoveryHandler handler = new DiscoveryHandler(builder.getBuildInfo());
-        this.discovery = new YdbDiscovery(handler, scheduler, database, discoveryTimeout,
-                builder.isDiscoveryLongPolling());
+        this.discovery = new YdbDiscovery(handler, scheduler, database, discoveryTimeout);
     }
 
     public void start(GrpcTransportBuilder.InitMode mode) {

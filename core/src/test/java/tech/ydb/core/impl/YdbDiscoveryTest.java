@@ -85,7 +85,7 @@ public class YdbDiscoveryTest {
 
         scheduler.hasNoTasks();
 
-        YdbDiscovery discovery = new YdbDiscovery(new TestHandler(), scheduler, "/base", Duration.ofMillis(100), true);
+        YdbDiscovery discovery = new YdbDiscovery(new TestHandler(), scheduler, "/base", Duration.ofMillis(100));
         discovery.start();
 
         verifyDiscoveryCount(0);
@@ -114,7 +114,7 @@ public class YdbDiscoveryTest {
 
         scheduler.hasNoTasks();
 
-        YdbDiscovery discovery = new YdbDiscovery(handler, scheduler, "/forcing", Duration.ofMillis(100), true);
+        YdbDiscovery discovery = new YdbDiscovery(handler, scheduler, "/forcing", Duration.ofMillis(100));
 
         discovery.start();
         // first discovery
@@ -157,7 +157,7 @@ public class YdbDiscoveryTest {
 
         scheduler.hasNoTasks();
 
-        final YdbDiscovery discovery = new YdbDiscovery(new TestHandler(), scheduler, "/wait", Duration.ofMillis(500), true);
+        final YdbDiscovery discovery = new YdbDiscovery(new TestHandler(), scheduler, "/wait", Duration.ofMillis(500));
         discovery.start();
 
         scheduler.hasTasksCount(1);
@@ -204,7 +204,7 @@ public class YdbDiscoveryTest {
             }
         };
 
-        YdbDiscovery discovery = new YdbDiscovery(handler, scheduler, "/ready", Duration.ofMillis(100), true);
+        YdbDiscovery discovery = new YdbDiscovery(handler, scheduler, "/ready", Duration.ofMillis(100));
         discovery.start();
 
         // the first discovery is blocked in the endpoints handling
@@ -235,7 +235,7 @@ public class YdbDiscoveryTest {
 
         scheduler.hasNoTasks();
 
-        YdbDiscovery discovery = new YdbDiscovery(handler, scheduler, "/failed", Duration.ofMillis(100), true);
+        YdbDiscovery discovery = new YdbDiscovery(handler, scheduler, "/failed", Duration.ofMillis(100));
         discovery.start();
 
         // test not ready error
@@ -313,7 +313,7 @@ public class YdbDiscoveryTest {
                 .thenReturn(first, changed, unchanged, regular, waiting, forced);
 
         TestHandler handler = new TestHandler();
-        YdbDiscovery discovery = new YdbDiscovery(handler, scheduler, "/long", Duration.ofMillis(100), true);
+        YdbDiscovery discovery = new YdbDiscovery(handler, scheduler, "/long", Duration.ofMillis(100));
         discovery.start();
 
         // the first discovery is regular, it returns the snapshot hash
@@ -348,23 +348,6 @@ public class YdbDiscoveryTest {
         Assert.assertTrue(waiting.getStartContext().isCancelled());
         Assert.assertEquals(ByteString.EMPTY, sentHash(forced));
         verifyDiscoveryCount(6);
-        scheduler.hasTasksCount(1);
-
-        discovery.stop();
-    }
-
-    @Test
-    public void longPollingDisabledTest() {
-        Mockito.when(channel.newCall(Mockito.eq(DiscoveryServiceGrpc.getListEndpointsMethod()), Mockito.any()))
-                .thenReturn(MockedCall.discovery(ByteString.copyFromUtf8("h1"), "self", new EndpointRecord("localhost", 1)));
-
-        YdbDiscovery discovery = new YdbDiscovery(new TestHandler(), scheduler, "/no-long", Duration.ofMillis(100),
-                false);
-        discovery.start();
-
-        scheduler.hasTasksCount(1).runNextTask();
-        verifyDiscoveryCount(1);
-        // only the next tick, without long polling
         scheduler.hasTasksCount(1);
 
         discovery.stop();
