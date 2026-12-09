@@ -6,7 +6,6 @@ import java.util.concurrent.Executor;
 import com.google.protobuf.Any;
 import com.google.protobuf.ByteString;
 import io.grpc.ClientCall;
-import io.grpc.Context;
 import io.grpc.Metadata;
 import io.grpc.Status;
 
@@ -18,7 +17,6 @@ import tech.ydb.proto.discovery.DiscoveryProtos;
 public abstract class MockedCall<ResT, RespT> extends ClientCall<ResT, RespT> {
     private final Executor executor;
     private volatile Metadata lastMetadata = null;
-    private volatile Context startContext = null;
     private volatile ResT lastMessage = null;
 
     protected MockedCall(Executor executor) {
@@ -31,10 +29,6 @@ public abstract class MockedCall<ResT, RespT> extends ClientCall<ResT, RespT> {
         return lastMetadata;
     }
 
-    public Context getStartContext() {
-        return startContext;
-    }
-
     public ResT getLastMessage() {
         return lastMessage;
     }
@@ -42,7 +36,6 @@ public abstract class MockedCall<ResT, RespT> extends ClientCall<ResT, RespT> {
     @Override
     public void start(Listener<RespT> listener, Metadata headers) {
         lastMetadata = headers;
-        startContext = Context.current();
         executor.execute(() -> complete(listener));
     }
 

@@ -8,10 +8,8 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Future;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
-import java.util.function.BiConsumer;
 
 import com.google.protobuf.ByteString;
 import io.grpc.Context;
@@ -45,10 +43,8 @@ public class YdbDiscovery {
     private static final long DISCOVERY_PERIOD_NORMAL_SECONDS = 60;
     // Interval between discovery requests when pessimization threshold is exceeded
     private static final long DISCOVERY_PERIOD_MIN_SECONDS = 5;
-    // Deadline of the long polling request, it is cancelled by the regular discovery anyway
+    // Deadline of the long polling request
     private static final Duration LONG_POLL_TIMEOUT = Duration.ofSeconds(DISCOVERY_PERIOD_NORMAL_SECONDS);
-    // Minimal interval between long polling requests
-    private static final long LONG_POLL_MIN_INTERVAL_MS = 250;
 
     private static final Logger logger = LoggerFactory.getLogger(YdbDiscovery.class);
 
@@ -65,14 +61,14 @@ public class YdbDiscovery {
     private final Duration discoveryTimeout;
     private final ReentrantLock readyLock = new ReentrantLock();
     private final Condition readyCondition = readyLock.newCondition();
-    private final AtomicReference<Context.CancellableContext> longPoll = new AtomicReference<>();
 
     private volatile Instant lastUpdateTime;
     private volatile Future<?> currentSchedule = null;
     private volatile boolean isStarted = false;
     private volatile boolean isStopped = false;
     private volatile Throwable lastException = null;
-    private volatile boolean longPollFailed = false;
+    private volatile ByteString snapshotHash = ByteString.EMPTY;
+    private volatile GrpcTransport discoveryTransport = null;
 
     public YdbDiscovery(Handler handler, ScheduledExecutorService scheduler, String database, Duration timeout) {
         this.handler = handler;
@@ -97,7 +93,10 @@ public class YdbDiscovery {
             currentSchedule.cancel(false);
             currentSchedule = null;
         }
-        cancelLongPoll();
+        GrpcTransport transport = discoveryTransport;
+        if (transport != null) {
+            transport.close(); // cancels the waiting long polling request
+        }
     }
 
     public void waitReady(long millis) throws IllegalStateException {
@@ -131,10 +130,17 @@ public class YdbDiscovery {
     }
 
     private void scheduleNextTick() {
-        if (!isStopped) {
-            logger.trace("schedule next discovery in {} seconds", DISCOVERY_PERIOD_MIN_SECONDS);
-            currentSchedule = scheduler.schedule(this::tick, DISCOVERY_PERIOD_MIN_SECONDS, TimeUnit.SECONDS);
+        if (isStopped) {
+            return;
         }
+        // Long polling replaces the periodic discovery: until it fails there are neither regular updates
+        // nor forced discoveries by endpoint pessimization (the same as in Python SDK)
+        if (!snapshotHash.isEmpty()) {
+            runDiscovery();
+            return;
+        }
+        logger.trace("schedule next discovery in {} seconds", DISCOVERY_PERIOD_MIN_SECONDS);
+        currentSchedule = scheduler.schedule(this::tick, DISCOVERY_PERIOD_MIN_SECONDS, TimeUnit.SECONDS);
     }
 
     private void tick() {
@@ -157,60 +163,21 @@ public class YdbDiscovery {
     }
 
     private void runDiscovery() {
-        cancelLongPoll();
         lastUpdateTime = handler.instant();
-        // Execute discovery call outside current context to avoid span propogation
-        listEndpoints(Context.ROOT.fork(), ByteString.EMPTY, discoveryTimeout, this::handleDiscoveryResult);
-    }
-
-    private void startLongPoll(ByteString snapshotHash) {
-        if (snapshotHash.isEmpty() || isStopped) {
-            return;
-        }
-        if (longPollFailed) {
-            // after a failed long polling request use the periodic discovery until the next regular update
-            longPollFailed = false;
-            return;
-        }
-
-        Context.CancellableContext ctx = Context.ROOT.withCancellation();
-        Context.CancellableContext previous = longPoll.getAndSet(ctx);
-        if (previous != null) {
-            previous.cancel(null);
-        }
-        if (isStopped) {
-            cancelLongPoll();
-            return;
-        }
-
-        logger.trace("schedule discovery long polling in {} ms", LONG_POLL_MIN_INTERVAL_MS);
-        scheduler.schedule(() -> {
-            if (!ctx.isCancelled()) {
-                listEndpoints(ctx, snapshotHash, LONG_POLL_TIMEOUT,
-                        (res, th) -> handleLongPollResult(ctx, snapshotHash, res, th));
-            }
-        }, LONG_POLL_MIN_INTERVAL_MS, TimeUnit.MILLISECONDS);
-    }
-
-    private void cancelLongPoll() {
-        Context.CancellableContext ctx = longPoll.getAndSet(null);
-        if (ctx != null) {
-            logger.debug("cancel discovery long polling");
-            ctx.cancel(null);
-        }
-    }
-
-    private void listEndpoints(Context ctx, ByteString snapshotHash, Duration timeout,
-            BiConsumer<Result<DiscoveryProtos.ListEndpointsResult>, Throwable> callback) {
+        ByteString hash = snapshotHash;
+        Duration timeout = hash.isEmpty() ? discoveryTimeout : LONG_POLL_TIMEOUT;
         try {
+            // Execute discovery call outside current context to avoid span propogation
+            Context ctx = Context.ROOT.fork();
             Context previous = ctx.attach();
             final GrpcTransport transport = handler.createDiscoveryTransport();
+            discoveryTransport = transport;
             try {
                 logger.debug("execute list endpoints on {} with timeout {}{}", transport, timeout,
-                        snapshotHash.isEmpty() ? "" : " and long polling");
+                        hash.isEmpty() ? "" : " and long polling");
                 DiscoveryProtos.ListEndpointsRequest request = DiscoveryProtos.ListEndpointsRequest.newBuilder()
                         .setDatabase(discoveryDatabase)
-                        .setSnapshotHash(snapshotHash)
+                        .setSnapshotHash(hash)
                         .build();
 
                 GrpcRequestSettings grpcSettings = GrpcRequestSettings.newBuilder()
@@ -223,7 +190,7 @@ public class YdbDiscovery {
                                 DiscoveryProtos.ListEndpointsResponse::getOperation,
                                 DiscoveryProtos.ListEndpointsResult.class
                         ))
-                        .whenComplete(callback);
+                        .whenComplete((res, ex) -> handleDiscoveryResult(hash, res, ex));
             } catch (Throwable th) {
                 transport.close();
                 throw th;
@@ -231,39 +198,17 @@ public class YdbDiscovery {
                 ctx.detach(previous);
             }
         } catch (Throwable th) {
-            callback.accept(null, th);
+            handleDiscoveryResult(hash, null, th);
         }
-    }
-
-    private void handleLongPollResult(Context.CancellableContext ctx, ByteString sentHash,
-            Result<DiscoveryProtos.ListEndpointsResult> response, Throwable th) {
-        if (!longPoll.compareAndSet(ctx, null)) {
-            return; // long polling was cancelled
-        }
-
-        if (th == null && response.getStatus().getCode() == StatusCode.CLIENT_DEADLINE_EXCEEDED) {
-            logger.debug("discovery long polling finished without changes");
-            return; // the next regular discovery will be executed by tick
-        }
-
-        if (th != null || !response.isSuccess() || response.getValue().getEndpointsList().isEmpty()) {
-            logger.warn("discovery long polling failed {}", th != null ? th : response.getStatus());
-            longPollFailed = true;
-            lastUpdateTime = Instant.MIN; // force the regular discovery on the next tick
-            return;
-        }
-
-        DiscoveryProtos.ListEndpointsResult result = response.getValue();
-        lastUpdateTime = handler.instant();
-        handleEndpoints(result).whenComplete((res, ex) -> {
-            // the same hash means that the server didn't wait for changes, use the periodic discovery
-            if (!sentHash.equals(result.getSnapshotHash())) {
-                startLongPoll(result.getSnapshotHash());
-            }
-        });
     }
 
     private void handleThrowable(Throwable th) {
+        if (!snapshotHash.isEmpty()) {
+            // long polling failed, return to the periodic discovery and run it on the next tick
+            snapshotHash = ByteString.EMPTY;
+            lastUpdateTime = Instant.MIN;
+        }
+
         readyLock.lock();
         try {
             lastException = th;
@@ -274,8 +219,8 @@ public class YdbDiscovery {
         }
     }
 
-    private void handleOk(DiscoveryProtos.ListEndpointsResult result) {
-        CompletableFuture<Boolean> handled = handleEndpoints(result);
+    private void handleOk(String selfLocation, Piles piles, List<EndpointRecord> endpoints) {
+        CompletableFuture<Boolean> handled = handler.handleEndpoints(endpoints, piles, selfLocation);
 
         readyLock.lock();
         try {
@@ -286,24 +231,7 @@ public class YdbDiscovery {
             readyLock.unlock();
         }
 
-        handled.whenComplete((res, th) -> {
-            scheduleNextTick();
-            startLongPoll(result.getSnapshotHash());
-        });
-    }
-
-    private CompletableFuture<Boolean> handleEndpoints(DiscoveryProtos.ListEndpointsResult result) {
-        Piles piles = new Piles(result.getPileStatesList());
-        List<EndpointRecord> records = new ArrayList<>(result.getEndpointsCount());
-        for (EndpointInfo e: result.getEndpointsList()) {
-            String addr = getAddress(e);
-            logger.debug("address {} will be used to connect to node {}", addr, e.getAddress());
-            records.add(new EndpointRecord(addr, e.getPort(), e.getNodeId(), e.getLocation(), e.getBridgePileName(),
-                    e.getSslTargetNameOverride()));
-        }
-
-        logger.debug("successfully received ListEndpoints result with {} endpoints", records.size());
-        return handler.handleEndpoints(records, piles, result.getSelfLocation());
+        handled.whenComplete((res, th) -> scheduleNextTick());
     }
 
     private static String getAddress(EndpointInfo e) {
@@ -316,7 +244,15 @@ public class YdbDiscovery {
         return e.getAddress();
     }
 
-    private void handleDiscoveryResult(Result<DiscoveryProtos.ListEndpointsResult> response, Throwable th) {
+    private void handleDiscoveryResult(ByteString sentHash, Result<DiscoveryProtos.ListEndpointsResult> response,
+            Throwable th) {
+        if (th == null && !sentHash.isEmpty()
+                && response.getStatus().getCode() == StatusCode.CLIENT_DEADLINE_EXCEEDED) {
+            logger.debug("discovery long polling finished without changes");
+            scheduleNextTick();
+            return;
+        }
+
         if (th != null) {
             Throwable cause = FutureTools.unwrapCompletionException(th);
             logger.warn("couldn't perform discovery with exception", cause);
@@ -332,7 +268,21 @@ public class YdbDiscovery {
                 return;
             }
 
-            handleOk(result);
+
+            Piles piles = new Piles(result.getPileStatesList());
+            List<EndpointRecord> records = new ArrayList<>(result.getEndpointsCount());
+            for (EndpointInfo e: result.getEndpointsList()) {
+                String addr = getAddress(e);
+                logger.debug("address {} will be used to connect to node {}", addr, e.getAddress());
+                records.add(new EndpointRecord(addr, e.getPort(), e.getNodeId(), e.getLocation(), e.getBridgePileName(),
+                        e.getSslTargetNameOverride()));
+            }
+
+            logger.debug("successfully received ListEndpoints result with {} endpoints", records.size());
+            // an empty or the same hash means that the server doesn't support long polling
+            ByteString hash = result.getSnapshotHash();
+            snapshotHash = hash.equals(sentHash) ? ByteString.EMPTY : hash;
+            handleOk(result.getSelfLocation(), piles, records);
         } catch (UnexpectedResultException ex) {
             logger.warn("discovery fail {}", response);
             handleThrowable(ex);
