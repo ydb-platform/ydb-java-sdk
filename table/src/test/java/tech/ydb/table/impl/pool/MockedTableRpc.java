@@ -145,8 +145,10 @@ public class MockedTableRpc extends TableRpcStub {
             future.complete(Result.fail(TRANSPORT_UNAVAILABLE));
         }
 
-        public void completeRuntimeException() {
-            future.completeExceptionally(new RuntimeException("Can't create session"));
+        public RuntimeException completeRuntimeException() {
+            RuntimeException failure = new RuntimeException("Can't create session");
+            future.completeExceptionally(failure);
+            return failure;
         }
     }
 

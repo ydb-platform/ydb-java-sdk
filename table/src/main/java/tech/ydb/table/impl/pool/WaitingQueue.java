@@ -399,7 +399,9 @@ public class WaitingQueue<T> implements AutoCloseable {
             // guarantees that if object is null then th is not null
             if (th != null) {
                 queueSize.decrementAndGet();
-                acquire.completeExceptionally(th);
+                if (!acquire.completeExceptionally(th)) {
+                    logger.warn("Session creation failed after the acquire request completed", th);
+                }
                 checkNextWaitingAcquire();
                 return;
             }
