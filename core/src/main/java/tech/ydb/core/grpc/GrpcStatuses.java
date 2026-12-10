@@ -36,10 +36,8 @@ public final class GrpcStatuses {
     }
 
     private static String getMessage(io.grpc.Status status, String endpoint) {
-        // cancellation and deadline are client side decisions, the caller receives the status anyway
-        if (status.getCode() == io.grpc.Status.Code.CANCELLED
-                || status.getCode() == io.grpc.Status.Code.DEADLINE_EXCEEDED) {
-            logger.debug("gRPC issue: {}, {}", status.getCode(), status.getDescription());
+        if (status.getCode() == io.grpc.Status.Code.CANCELLED) {
+            logger.debug("gRPC cancellation: {}, {}", status.getCode(), status.getDescription());
         } else {
             logger.warn("gRPC issue: {}, {}", status.getCode(), status.getDescription());
         }

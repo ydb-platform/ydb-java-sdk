@@ -4,7 +4,6 @@ package tech.ydb.core.impl;
 import java.util.concurrent.Executor;
 
 import com.google.protobuf.Any;
-import com.google.protobuf.ByteString;
 import io.grpc.ClientCall;
 import io.grpc.Metadata;
 import io.grpc.Status;
@@ -17,7 +16,6 @@ import tech.ydb.proto.discovery.DiscoveryProtos;
 public abstract class MockedCall<ResT, RespT> extends ClientCall<ResT, RespT> {
     private final Executor executor;
     private volatile Metadata lastMetadata = null;
-    private volatile ResT lastMessage = null;
 
     protected MockedCall(Executor executor) {
         this.executor = executor;
@@ -27,10 +25,6 @@ public abstract class MockedCall<ResT, RespT> extends ClientCall<ResT, RespT> {
 
     public Metadata getLastCallMetadata() {
         return lastMetadata;
-    }
-
-    public ResT getLastMessage() {
-        return lastMessage;
     }
 
     @Override
@@ -56,7 +50,7 @@ public abstract class MockedCall<ResT, RespT> extends ClientCall<ResT, RespT> {
 
     @Override
     public void sendMessage(ResT message) {
-        lastMessage = message;
+        // nothing
     }
 
     public static <ReqT, RespT> MockedCall<ReqT, RespT> neverAnswer() {
@@ -79,15 +73,6 @@ public abstract class MockedCall<ResT, RespT> extends ClientCall<ResT, RespT> {
             @Override
             protected void complete(Listener<RespT> listener) {
                 listener.onClose(Status.UNAVAILABLE, null);
-            }
-        };
-    }
-
-    public static <ReqT, RespT> MockedCall<ReqT, RespT> deadlineExceeded() {
-        return new MockedCall<ReqT, RespT>(Runnable::run) {
-            @Override
-            protected void complete(Listener<RespT> listener) {
-                listener.onClose(Status.DEADLINE_EXCEEDED, null);
             }
         };
     }
@@ -129,19 +114,10 @@ public abstract class MockedCall<ResT, RespT> extends ClientCall<ResT, RespT> {
     }
 
     public static DiscoveryCall discovery(String selfLocation, EndpointRecord... endpoints) {
-        return discovery(Runnable::run, ByteString.EMPTY, selfLocation, endpoints);
-    }
-
-    public static DiscoveryCall discovery(ByteString snapshotHash, String selfLocation, EndpointRecord... endpoints) {
-        return discovery(Runnable::run, snapshotHash, selfLocation, endpoints);
+        return discovery(Runnable::run, selfLocation, endpoints);
     }
 
     public static DiscoveryCall discovery(Executor executor, String selfLocation, EndpointRecord... endpoints) {
-        return discovery(executor, ByteString.EMPTY, selfLocation, endpoints);
-    }
-
-    private static DiscoveryCall discovery(Executor executor, ByteString snapshotHash, String selfLocation,
-            EndpointRecord... endpoints) {
         DiscoveryProtos.ListEndpointsResult.Builder builder = DiscoveryProtos.ListEndpointsResult.newBuilder();
         for (EndpointRecord e : endpoints) {
             DiscoveryProtos.EndpointInfo.Builder b = DiscoveryProtos.EndpointInfo.newBuilder();
@@ -155,7 +131,6 @@ public abstract class MockedCall<ResT, RespT> extends ClientCall<ResT, RespT> {
             builder.addEndpoints(b.build());
         }
         builder.setSelfLocation(selfLocation);
-        builder.setSnapshotHash(snapshotHash);
 
         OperationProtos.Operation operation = OperationProtos.Operation.newBuilder()
                 .setReady(true)
