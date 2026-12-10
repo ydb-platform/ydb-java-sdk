@@ -71,6 +71,7 @@ public class YdbDiscovery {
     private volatile Throwable lastException = null;
     private volatile ByteString snapshotHash = ByteString.EMPTY;
     private volatile Instant longPollRetryTime = Instant.MIN;
+    private volatile boolean longPollFailed = false;
 
     public YdbDiscovery(Handler handler, ScheduledExecutorService scheduler, String database, Duration timeout) {
         this.handler = handler;
@@ -213,7 +214,11 @@ public class YdbDiscovery {
             // long polling failed, return to the periodic discovery and run it on the next tick
             snapshotHash = ByteString.EMPTY;
             lastUpdateTime = Instant.MIN;
-            longPollRetryTime = handler.instant().plusSeconds(DISCOVERY_PERIOD_NORMAL_SECONDS);
+            // the first failure recovers fast, a repeated one postpones the next long polling
+            if (longPollFailed) {
+                longPollRetryTime = handler.instant().plusSeconds(DISCOVERY_PERIOD_NORMAL_SECONDS);
+            }
+            longPollFailed = true;
         }
 
         readyLock.lock();
@@ -259,6 +264,7 @@ public class YdbDiscovery {
         if (th == null && !sentHash.isEmpty()
                 && response.getStatus().getCode() == StatusCode.CLIENT_DEADLINE_EXCEEDED) {
             logger.debug("discovery long polling finished without changes");
+            longPollFailed = false;
             scheduleNextTick();
             return;
         }
@@ -291,6 +297,9 @@ public class YdbDiscovery {
             logger.debug("successfully received ListEndpoints result with {} endpoints", records.size());
             // an empty or the same hash means that the server doesn't support long polling;
             // during the back-off after a failed poll the received hash is ignored too
+            if (!sentHash.isEmpty()) {
+                longPollFailed = false;
+            }
             ByteString hash = result.getSnapshotHash();
             snapshotHash = hash.equals(sentHash) || handler.instant().isBefore(longPollRetryTime)
                     ? ByteString.EMPTY : hash;

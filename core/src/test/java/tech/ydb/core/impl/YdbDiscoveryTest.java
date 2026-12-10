@@ -372,24 +372,28 @@ public class YdbDiscoveryTest {
 
     @Test
     public void longPollingBackoffTest() {
-        // (e) a non-deadline failure of a poll backs off: the hash is dropped, the next hashless discovery's
-        // hash is ignored for 60 seconds, then polling resumes with the newly adopted hash
+        // the first failed poll recovers fast: the hash of the next hashless discovery is used right away;
+        // a repeated failed poll backs off: the next hashless discovery's hash is ignored for 60 seconds
         ByteString h1 = ByteString.copyFromUtf8("h1");
         ByteString h3 = ByteString.copyFromUtf8("h3");
         ByteString h4 = ByteString.copyFromUtf8("h4");
+        ByteString h5 = ByteString.copyFromUtf8("h5");
         EndpointRecord e1 = new EndpointRecord("localhost", 12340);
         EndpointRecord e2 = new EndpointRecord("localhost", 12341);
 
         MockedCall.DiscoveryCall first = MockedCall.discovery(h1, "self", e1);
-        MockedCall<DiscoveryProtos.ListEndpointsRequest, DiscoveryProtos.ListEndpointsResponse> failedPoll
+        MockedCall<DiscoveryProtos.ListEndpointsRequest, DiscoveryProtos.ListEndpointsResponse> firstFailure
                 = MockedCall.unavailable();
         MockedCall.DiscoveryCall recovery = MockedCall.discovery(h3, "self", e2);
-        MockedCall.DiscoveryCall resumed = MockedCall.discovery(h4, "self", e1, e2);
+        MockedCall<DiscoveryProtos.ListEndpointsRequest, DiscoveryProtos.ListEndpointsResponse> secondFailure
+                = MockedCall.unavailable();
+        MockedCall.DiscoveryCall ignored = MockedCall.discovery(h4, "self", e1);
+        MockedCall.DiscoveryCall resumed = MockedCall.discovery(h5, "self", e1, e2);
         MockedCall<DiscoveryProtos.ListEndpointsRequest, DiscoveryProtos.ListEndpointsResponse> resumedPoll
                 = MockedCall.neverAnswer();
 
         Mockito.when(channel.newCall(Mockito.eq(DiscoveryServiceGrpc.getListEndpointsMethod()), Mockito.any()))
-                .thenReturn(first, failedPoll, recovery, resumed, resumedPoll);
+                .thenReturn(first, firstFailure, recovery, secondFailure, ignored, resumed, resumedPoll);
 
         YdbDiscovery discovery = new YdbDiscovery(new TestHandler(), scheduler, "/backoff", Duration.ofMillis(100));
         discovery.start();
@@ -397,23 +401,121 @@ public class YdbDiscoveryTest {
         scheduler.hasTasksCount(1).runNextTask(); // hashless discovery, returns h1, starts polling
         Assert.assertEquals(ByteString.EMPTY, sentHash(first));
 
-        scheduler.hasTasksCount(1).runNextTask(); // the poll fails with a non-deadline error
-        Assert.assertEquals(h1, sentHash(failedPoll));
-        Instant failureTime = clock.instant();
+        scheduler.hasTasksCount(1).runNextTask(); // the first poll fails
+        Assert.assertEquals(h1, sentHash(firstFailure));
 
-        // the next tick runs a hashless discovery, but its hash is not adopted yet (less than 60 s since the failure)
+        // the next tick runs a hashless discovery and its hash is adopted at once
         scheduler.hasTasksCount(1).runNextTask();
         Assert.assertEquals(ByteString.EMPTY, sentHash(recovery));
+
+        // the poll with the adopted hash fails again: this is a repeated failure
+        scheduler.hasTasksCount(1).runNextTask();
+        Assert.assertEquals(h3, sentHash(secondFailure));
+        Instant failureTime = clock.instant();
+
+        // a hashless discovery's hash is ignored until 60 s have passed since the repeated failure
+        scheduler.hasTasksCount(1).runNextTask();
+        Assert.assertEquals(ByteString.EMPTY, sentHash(ignored));
         scheduler.hasTasksCount(1);
 
-        // once 60 s have passed since the failed poll, the next hashless discovery's hash is adopted
         clock.goToFuture(failureTime.plusSeconds(66));
         scheduler.hasTasksCount(1).runNextTask();
         Assert.assertEquals(ByteString.EMPTY, sentHash(resumed));
 
         // polling resumes using the adopted hash
         scheduler.hasTasksCount(1).runNextTask();
-        Assert.assertEquals(h4, sentHash(resumedPoll));
+        Assert.assertEquals(h5, sentHash(resumedPoll));
+
+        discovery.stop();
+    }
+
+    @Test
+    public void longPollingFailureResetTest() {
+        // a successful poll between two failures resets the failure state: the second failure is a "first" one again
+        ByteString h1 = ByteString.copyFromUtf8("h1");
+        ByteString h3 = ByteString.copyFromUtf8("h3");
+        ByteString h4 = ByteString.copyFromUtf8("h4");
+        EndpointRecord e1 = new EndpointRecord("localhost", 12340);
+
+        MockedCall.DiscoveryCall first = MockedCall.discovery(h1, "self", e1);
+        MockedCall<DiscoveryProtos.ListEndpointsRequest, DiscoveryProtos.ListEndpointsResponse> firstFailure
+                = MockedCall.unavailable();
+        MockedCall.DiscoveryCall recovery = MockedCall.discovery(h3, "self", e1);
+        MockedCall<DiscoveryProtos.ListEndpointsRequest, DiscoveryProtos.ListEndpointsResponse> unchanged
+                = MockedCall.deadlineExceeded();
+        MockedCall<DiscoveryProtos.ListEndpointsRequest, DiscoveryProtos.ListEndpointsResponse> secondFailure
+                = MockedCall.unavailable();
+        MockedCall.DiscoveryCall adopted = MockedCall.discovery(h4, "self", e1);
+        MockedCall<DiscoveryProtos.ListEndpointsRequest, DiscoveryProtos.ListEndpointsResponse> lastPoll
+                = MockedCall.neverAnswer();
+
+        Mockito.when(channel.newCall(Mockito.eq(DiscoveryServiceGrpc.getListEndpointsMethod()), Mockito.any()))
+                .thenReturn(first, firstFailure, recovery, unchanged, secondFailure, adopted, lastPoll);
+
+        YdbDiscovery discovery = new YdbDiscovery(new TestHandler(), scheduler, "/reset", Duration.ofMillis(100));
+        discovery.start();
+
+        scheduler.hasTasksCount(1).runNextTask(); // hashless discovery
+        scheduler.hasTasksCount(1).runNextTask(); // the first poll fails
+        Assert.assertEquals(h1, sentHash(firstFailure));
+        scheduler.hasTasksCount(1).runNextTask(); // recovery discovery, hash h3 is adopted
+        Assert.assertEquals(ByteString.EMPTY, sentHash(recovery));
+        scheduler.hasTasksCount(1).runNextTask(); // the poll finishes without changes
+        Assert.assertEquals(h3, sentHash(unchanged));
+        scheduler.hasTasksCount(1).runNextTask(); // the next poll fails, but it is a first failure again
+        Assert.assertEquals(h3, sentHash(secondFailure));
+
+        scheduler.hasTasksCount(1).runNextTask();
+        Assert.assertEquals(ByteString.EMPTY, sentHash(adopted));
+        scheduler.hasTasksCount(1).runNextTask(); // the hash is used right away
+        Assert.assertEquals(h4, sentHash(lastPoll));
+
+        discovery.stop();
+    }
+
+    @Test
+    public void stopWhileHandlingEndpointsTest() {
+        Mockito.when(channel.newCall(Mockito.eq(DiscoveryServiceGrpc.getListEndpointsMethod()), Mockito.any()))
+                .thenReturn(MockedCall.discovery("self", new EndpointRecord("localhost", 12340)));
+
+        CompletableFuture<Boolean> handled = new CompletableFuture<>();
+        TestHandler handler = new TestHandler() {
+            @Override
+            public CompletableFuture<Boolean> handleEndpoints(List<EndpointRecord> list, Piles piles, String self) {
+                return handled;
+            }
+        };
+
+        YdbDiscovery discovery = new YdbDiscovery(handler, scheduler, "/stop3", Duration.ofMillis(100));
+        discovery.start();
+        scheduler.hasTasksCount(1).runNextTask();
+        verifyDiscoveryCount(1);
+        scheduler.hasNoTasks(); // waiting for the endpoints handling
+
+        discovery.stop();
+        handled.complete(Boolean.TRUE);
+        scheduler.hasNoTasks(); // the next tick is not scheduled after stop()
+    }
+
+    @Test
+    public void transportCreationFailureTest() {
+        RuntimeException problem = new RuntimeException("Test transport problem");
+        TestHandler handler = new TestHandler() {
+            @Override
+            public GrpcTransport createDiscoveryTransport() {
+                throw problem;
+            }
+        };
+
+        YdbDiscovery discovery = new YdbDiscovery(handler, scheduler, "/transport", Duration.ofMillis(100));
+        discovery.start();
+        scheduler.hasTasksCount(1).runNextTask();
+
+        RuntimeException cause = checkFutureException(createWaitingFuture(discovery), "Discovery failed",
+                RuntimeException.class);
+        Assert.assertSame(problem, cause);
+        verifyDiscoveryCount(0);
+        scheduler.hasTasksCount(1); // the next tick is scheduled
 
         discovery.stop();
     }
