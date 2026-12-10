@@ -51,6 +51,7 @@ public class YdbDiscovery {
         Instant instant();
         GrpcTransport createDiscoveryTransport();
         boolean needToForceDiscovery();
+        void resetPessimization();
         CompletableFuture<Boolean> handleEndpoints(List<EndpointRecord> endpoints, Piles piles, String selfLocation);
     }
 
@@ -93,6 +94,10 @@ public class YdbDiscovery {
         }
     }
 
+    public boolean isLongPolling() {
+        return !snapshotHash.isEmpty();
+    }
+
     public void waitReady(long millis) throws IllegalStateException {
         if (isStarted) {
             return;
@@ -125,13 +130,12 @@ public class YdbDiscovery {
 
     private void scheduleNextTick() {
         if (!isStopped) {
-            // With a snapshot hash the next request waits for changes on the server up to the discovery period.
-            // Errors and endpoints pessimization fall back to the periodic discovery
-            if (!snapshotHash.isEmpty() && !handler.needToForceDiscovery()) {
+            // With a snapshot hash the next request waits for changes on the server up to the discovery period, so
+            // endpoints pessimization is reset without discovery. Errors fall back to the periodic discovery
+            if (!snapshotHash.isEmpty()) {
                 currentSchedule = scheduler.schedule(this::runDiscovery, LONG_POLL_INTERVAL_MS, TimeUnit.MILLISECONDS);
                 return;
             }
-            snapshotHash = ByteString.EMPTY;
             logger.trace("schedule next discovery in {} seconds", DISCOVERY_PERIOD_MIN_SECONDS);
             currentSchedule = scheduler.schedule(this::tick, DISCOVERY_PERIOD_MIN_SECONDS, TimeUnit.SECONDS);
         }
@@ -234,6 +238,7 @@ public class YdbDiscovery {
         if (th == null && !snapshotHash.isEmpty()
                 && response.getStatus().getCode() == StatusCode.CLIENT_DEADLINE_EXCEEDED) {
             logger.debug("discovery long polling finished without changes");
+            handler.resetPessimization();
             scheduleNextTick();
             return;
         }

@@ -338,10 +338,10 @@ public class YdbDiscoveryTest {
         MockedCall.DiscoveryCall changed = Mockito.spy(discovery(h2, e1, e2));
         MockedCall.DiscoveryCall failed = Mockito.spy(reply(Status.UNAVAILABLE, null));
         MockedCall.DiscoveryCall pessimized = Mockito.spy(discovery(h1, e1));
-        MockedCall.DiscoveryCall forced = Mockito.spy(discovery(h1, e1));
+        MockedCall.DiscoveryCall polled = Mockito.spy(discovery(h1, e1));
 
         Mockito.when(channel.newCall(Mockito.eq(DiscoveryServiceGrpc.getListEndpointsMethod()), Mockito.any()))
-                .thenReturn(first, unchanged, changed, failed, pessimized, forced);
+                .thenReturn(first, unchanged, changed, failed, pessimized, polled);
 
         TestHandler handler = new TestHandler();
         YdbDiscovery discovery = new YdbDiscovery(handler, scheduler, "/long", Duration.ofMillis(100));
@@ -352,6 +352,7 @@ public class YdbDiscoveryTest {
 
         scheduler.hasTasksCount(1).runNextTask();
         Assert.assertEquals(h1, sentHash(unchanged));
+        Assert.assertEquals(1, handler.resets);
 
         scheduler.hasTasksCount(1).runNextTask();
         Assert.assertEquals(h1, sentHash(changed));
@@ -365,7 +366,7 @@ public class YdbDiscoveryTest {
         Assert.assertEquals(ByteString.EMPTY, sentHash(pessimized));
 
         scheduler.hasTasksCount(1).runNextTask();
-        Assert.assertEquals(ByteString.EMPTY, sentHash(forced));
+        Assert.assertEquals(h1, sentHash(polled));
         verifyDiscoveryCount(6);
 
         discovery.stop();
@@ -373,6 +374,7 @@ public class YdbDiscoveryTest {
 
     private class TestHandler implements YdbDiscovery.Handler {
         private volatile boolean force = false;
+        private int resets = 0;
         private List<EndpointRecord> endpoints;
 
         @Override
@@ -391,6 +393,11 @@ public class YdbDiscoveryTest {
         @Override
         public boolean needToForceDiscovery() {
             return force;
+        }
+
+        @Override
+        public void resetPessimization() {
+            resets++;
         }
 
         @Override

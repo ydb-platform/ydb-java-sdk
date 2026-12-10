@@ -190,21 +190,7 @@ public final class EndpointPool {
 
             knownEndpoint.pessimize();
 
-            records.sort(PriorityEndpoint.COMPARATOR);
-
-            long bestPriority = records.get(0).priority;
-            int bestCount = 0;
-            int pcount = 0;
-            for (PriorityEndpoint record : records) {
-                if (record.getPriority() == bestPriority) {
-                    bestCount++;
-                }
-                if (record.isPessimized()) {
-                    pcount++;
-                }
-            }
-
-            bestEndpointsCount = bestCount;
+            int pcount = sortRecords();
             needToRunDiscovery = 100 * pcount > records.size() * DISCOVERY_PESSIMIZATION_THRESHOLD;
             if (needToRunDiscovery) {
                 logger.debug("launching discovery due to pessimization threshold is exceeded: {}/{} is more than {}",
@@ -222,6 +208,38 @@ public final class EndpointPool {
         return needToRunDiscovery;
     }
 
+    public void resetPessimization() {
+        recordsLock.writeLock().lock();
+        try {
+            for (PriorityEndpoint record : records) {
+                record.pessimized = false;
+            }
+            sortRecords();
+            needToRunDiscovery = false;
+            logger.debug("endpoints pessimization is reset");
+        } finally {
+            recordsLock.writeLock().unlock();
+        }
+    }
+
+    private int sortRecords() {
+        records.sort(PriorityEndpoint.COMPARATOR);
+
+        int bestCount = 0;
+        int pcount = 0;
+        for (PriorityEndpoint record : records) {
+            if (record.getPriority() == records.get(0).getPriority()) {
+                bestCount++;
+            }
+            if (record.isPessimized()) {
+                pcount++;
+            }
+        }
+
+        bestEndpointsCount = bestCount;
+        return pcount;
+    }
+
     @VisibleForTesting
     static class PriorityEndpoint {
         static final Comparator<PriorityEndpoint> COMPARATOR = Comparator
@@ -229,7 +247,8 @@ public final class EndpointPool {
                 .thenComparing(e -> e.record.getHostAndPort());
 
         private final EndpointRecord record;
-        private long priority;
+        private final long priority;
+        private boolean pessimized = false;
 
         PriorityEndpoint(EndpointRecord record, long priority) {
             this.record = record;
@@ -237,7 +256,7 @@ public final class EndpointPool {
         }
 
         public long getPriority() {
-            return this.priority;
+            return pessimized ? Long.MAX_VALUE : priority;
         }
 
         public EndpointRecord getEndpoint() {
@@ -245,11 +264,11 @@ public final class EndpointPool {
         }
 
         public void pessimize() {
-            this.priority = Long.MAX_VALUE;
+            this.pessimized = true;
         }
 
         public boolean isPessimized() {
-            return priority == Long.MAX_VALUE;
+            return pessimized;
         }
     }
 
