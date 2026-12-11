@@ -333,6 +333,7 @@ public class YdbDiscoveryTest {
         EndpointRecord e1 = new EndpointRecord("localhost", 12340);
         EndpointRecord e2 = new EndpointRecord("localhost", 12341);
 
+        MockedCall.DiscoveryCall timeout = reply(Status.DEADLINE_EXCEEDED, null);
         MockedCall.DiscoveryCall first = Mockito.spy(discovery(h1, e1));
         MockedCall.DiscoveryCall unchanged = Mockito.spy(reply(Status.DEADLINE_EXCEEDED, null));
         MockedCall.DiscoveryCall changed = Mockito.spy(discovery(h2, e1, e2));
@@ -343,18 +344,23 @@ public class YdbDiscoveryTest {
         MockedCall.DiscoveryCall periodic = Mockito.spy(discovery(h1, e1));
 
         Mockito.when(channel.newCall(Mockito.eq(DiscoveryServiceGrpc.getListEndpointsMethod()), Mockito.any()))
-                .thenReturn(first, unchanged, changed, failed, pessimized, reset, repeated, periodic);
+                .thenReturn(timeout, first, unchanged, changed, failed, pessimized, reset, repeated, periodic);
 
         TestHandler handler = new TestHandler();
         YdbDiscovery discovery = new YdbDiscovery(handler, scheduler, "/long", Duration.ofMillis(100));
         discovery.start();
 
+        CompletableFuture<Boolean> init = createWaitingFuture(discovery);
+        scheduler.hasTasksCount(1).runNextTask();
+        checkFutureException(init, "Discovery failed", UnexpectedResultException.class);
+
+        clock.goToFuture(clock.instant().plusSeconds(61));
         scheduler.hasTasksCount(1).runNextTask();
         Assert.assertEquals(ByteString.EMPTY, sentHash(first));
 
         scheduler.hasTasksCount(1).runNextTask();
         Assert.assertEquals(h1, sentHash(unchanged));
-        verifyDiscoveryCount(2);
+        verifyDiscoveryCount(3);
 
         scheduler.hasTasksCount(1).runNextTask();
         Assert.assertEquals(h1, sentHash(changed));
@@ -378,7 +384,7 @@ public class YdbDiscoveryTest {
         clock.goToFuture(clock.instant().plusSeconds(61));
         scheduler.hasTasksCount(1).runNextTask();
         Assert.assertEquals(ByteString.EMPTY, sentHash(periodic));
-        verifyDiscoveryCount(8);
+        verifyDiscoveryCount(9);
 
         discovery.stop();
     }
