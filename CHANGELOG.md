@@ -1,5 +1,6 @@
 * Query: allowed null operation name in SessionRetryContext, retry metrics are reported without `operation.name` attribute
 * Table: allowed null operation name in SessionRetryContext, retry metrics are reported without `operation.name` attribute
+* Table/Query: removed canceled or timed-out session acquires from the waiting queue immediately
 
 ## 2.5.1 ##
 * Core: added opt-in PRIMARY/PROMOTED Bridge pile preference with synchronized-pile fallback

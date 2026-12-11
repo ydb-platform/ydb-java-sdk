@@ -4,9 +4,18 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.Deque;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
+import org.apache.logging.log4j.Level;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.core.LogEvent;
+import org.apache.logging.log4j.core.appender.AbstractAppender;
+import org.apache.logging.log4j.core.config.Property;
 import org.junit.After;
 import org.junit.Assert;
 import org.junit.Before;
@@ -16,6 +25,7 @@ import org.slf4j.LoggerFactory;
 
 import tech.ydb.core.Result;
 import tech.ydb.core.StatusCode;
+import tech.ydb.core.utils.FutureTools;
 import tech.ydb.table.Session;
 import tech.ydb.table.SessionPoolStats;
 import tech.ydb.table.query.DataQueryResult;
@@ -443,6 +453,95 @@ public class SessionPoolTest extends FutureHelper {
         check(pool).idle(1).acquired(0).pending(0);
         pool.close();
         tableRpc.completeSessionDeleteRequests();
+    }
+
+    @Test
+    public void timedOutWaitingAcquireReleasesQueueSlot() {
+        SessionPool pool = new SessionPool(clock, tableRpc, true,
+                SessionPoolOptions.DEFAULT.withSize(0, 1));
+
+        CompletableFuture<Result<Session>> first = pendingFuture(pool.acquire(TIMEOUT));
+        tableRpc.nextCreateSession().completeSuccess();
+        Session held = futureIsReady(first).getValue();
+
+        CompletableFuture<Result<Session>> timedOut = pendingFuture(pool.acquire(TIMEOUT));
+        check(pool).pending(1);
+        scheduler.runTasksTo(clock.instant().plus(TIMEOUT));
+        resultIsWrong(timedOut, StatusCode.CLIENT_DEADLINE_EXPIRED);
+        check(pool).pending(0);
+
+        CompletableFuture<Result<Session>> next = pendingFuture(pool.acquire(TIMEOUT));
+        check(pool).pending(1);
+        held.close();
+        Session acquired = futureIsReady(next).getValue();
+        check(pool).pending(0).acquired(1);
+
+        acquired.close();
+        pool.close();
+        tableRpc.completeSessionDeleteRequests();
+    }
+
+    @Test
+    public void cancelledWaitingAcquireReleasesQueueSlot() {
+        SessionPool pool = new SessionPool(clock, tableRpc, true,
+                SessionPoolOptions.DEFAULT.withSize(0, 1));
+
+        CompletableFuture<Result<Session>> first = pendingFuture(pool.acquire(TIMEOUT));
+        tableRpc.nextCreateSession().completeSuccess();
+        Session held = futureIsReady(first).getValue();
+
+        CompletableFuture<Result<Session>> cancelled = pendingFuture(pool.acquire(TIMEOUT));
+        check(pool).pending(1);
+        Assert.assertTrue(cancelled.cancel(true));
+        check(pool).pending(0);
+
+        CompletableFuture<Result<Session>> next = pendingFuture(pool.acquire(TIMEOUT));
+        held.close();
+        Session acquired = futureIsReady(next).getValue();
+        check(pool).pending(0).acquired(1);
+
+        acquired.close();
+        pool.close();
+        tableRpc.completeSessionDeleteRequests();
+    }
+
+    @Test
+    public void logsLateSessionCreationFailures() {
+        List<Throwable> warnings = new ArrayList<>();
+        AbstractAppender appender = new AbstractAppender("lateCreateFailure", null, null, true, Property.EMPTY_ARRAY) {
+            @Override
+            public void append(LogEvent event) {
+                if (event.getLevel() == Level.WARN) {
+                    warnings.add(FutureTools.unwrapCompletionException(event.getThrown()));
+                }
+            }
+        };
+        org.apache.logging.log4j.core.Logger queueLogger =
+                (org.apache.logging.log4j.core.Logger) LogManager.getLogger(WaitingQueue.class);
+        appender.start();
+        queueLogger.addAppender(appender);
+        try (SessionPool pool = new SessionPool(clock, tableRpc, true, SessionPoolOptions.DEFAULT.withSize(0, 1))) {
+            CompletableFuture<Result<Session>> live = pendingFuture(pool.acquire(TIMEOUT));
+            Throwable delivered = tableRpc.nextCreateSession().completeRuntimeException();
+            Assert.assertSame(delivered, futureIsReady(live).getStatus().getCause());
+            Assert.assertTrue(warnings.isEmpty());
+
+            CompletableFuture<Result<Session>> cancelled = pendingFuture(pool.acquire(TIMEOUT));
+            Assert.assertTrue(cancelled.cancel(false));
+            Assert.assertTrue(warnings.isEmpty());
+            Throwable afterCancel = tableRpc.nextCreateSession().completeRuntimeException();
+            Assert.assertEquals(Collections.singletonList(afterCancel), warnings);
+
+            CompletableFuture<Result<Session>> timedOut = pendingFuture(pool.acquire(TIMEOUT));
+            scheduler.runTasksTo(clock.instant().plus(TIMEOUT));
+            resultIsWrong(timedOut, StatusCode.CLIENT_DEADLINE_EXPIRED);
+            Assert.assertEquals(Collections.singletonList(afterCancel), warnings);
+            Throwable afterTimeout = tableRpc.nextCreateSession().completeRuntimeException();
+            Assert.assertEquals(Arrays.asList(afterCancel, afterTimeout), warnings);
+        } finally {
+            queueLogger.removeAppender(appender);
+            appender.stop();
+        }
     }
 
     @Test
