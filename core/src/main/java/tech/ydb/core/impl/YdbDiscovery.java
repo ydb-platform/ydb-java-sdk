@@ -250,7 +250,9 @@ public class YdbDiscovery {
         if (th == null && response.getStatus().getCode() == StatusCode.CLIENT_CANCELLED) {
             logger.debug("discovery request is cancelled");
             lastResult = EMPTY_RESULT;
-            scheduleNextTick();
+            if (!isStopped) {
+                currentSchedule = scheduler.submit(this::tick);
+            }
             return;
         }
 

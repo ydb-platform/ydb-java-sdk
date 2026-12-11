@@ -399,7 +399,9 @@ public class YdbDiscoveryTest {
         handler.force = true;
         discovery.cancelLongPolling();
         Assert.assertTrue(pollCancelled.get());
+        Instant cancelledAt = clock.instant();
         scheduler.hasTasksCount(1).runNextTask();
+        Assert.assertEquals(cancelledAt, clock.instant());
         Assert.assertEquals(ByteString.EMPTY, sentHash(forced));
         handler.force = false;
 
