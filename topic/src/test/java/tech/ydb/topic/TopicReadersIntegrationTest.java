@@ -580,12 +580,13 @@ public class TopicReadersIntegrationTest {
                         int pid = (int) event.getPartitionSession().getPartitionId();
                         // restore offset position
                         offsets[pid].set(event.getCommittedOffset());
+                        // confirm before the latch can release the test and shut down the reader
+                        event.confirm();
                         // restore lost commits
                         long diff = event.getCommittedOffset() - committed[pid].getAndSet(event.getCommittedOffset());
                         for (int idx = 0; idx < diff; idx++) {
                             totalCommitted.countDown();
                         }
-                        event.confirm();
                     }
 
                     @Override
