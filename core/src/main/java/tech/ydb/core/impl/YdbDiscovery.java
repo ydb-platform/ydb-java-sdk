@@ -66,7 +66,6 @@ public class YdbDiscovery {
     private volatile boolean isStarted = false;
     private volatile boolean isStopped = false;
     private volatile Throwable lastException = null;
-    private volatile Context.CancellableContext currentRequest = null;
     private volatile ByteString snapshotHash = ByteString.EMPTY;
 
     public YdbDiscovery(Handler handler, ScheduledExecutorService scheduler, String database, Duration timeout) {
@@ -91,15 +90,6 @@ public class YdbDiscovery {
         if (currentSchedule != null) {
             currentSchedule.cancel(false);
             currentSchedule = null;
-        }
-        if (currentRequest != null) {
-            currentRequest.cancel(null);
-        }
-    }
-
-    public void cancelLongPolling() {
-        if (!snapshotHash.isEmpty()) {
-            currentRequest.cancel(null);
         }
     }
 
@@ -169,8 +159,7 @@ public class YdbDiscovery {
         lastUpdateTime = handler.instant();
         try {
             // Execute discovery call outside current context to avoid span propogation
-            Context.CancellableContext ctx = Context.ROOT.withCancellation();
-            currentRequest = ctx;
+            Context ctx = Context.ROOT.fork();
             if (handler.needToForceDiscovery()) {
                 snapshotHash = ByteString.EMPTY;
             }
@@ -244,15 +233,6 @@ public class YdbDiscovery {
     }
 
     private void handleDiscoveryResult(Result<DiscoveryProtos.ListEndpointsResult> response, Throwable th) {
-        if (th == null && response.getStatus().getCode() == StatusCode.CLIENT_CANCELLED) {
-            logger.debug("discovery request is cancelled");
-            snapshotHash = ByteString.EMPTY;
-            if (!isStopped) {
-                currentSchedule = scheduler.submit(this::tick);
-            }
-            return;
-        }
-
         if (th == null && !snapshotHash.isEmpty()
                 && response.getStatus().getCode() == StatusCode.CLIENT_DEADLINE_EXCEEDED) {
             logger.debug("discovery long polling finished without changes");

@@ -130,10 +130,6 @@ public class YdbTransportImpl extends BaseGrpcTransport {
     @Override
     protected void pessimizeEndpoint(EndpointRecord endpoint, String reason) {
         endpointPool.pessimizeEndpoint(endpoint, reason);
-
-        if (endpointPool.needToRunDiscovery()) {
-            discovery.cancelLongPolling();
-        }
     }
 
     private class DiscoveryHandler implements YdbDiscovery.Handler {
