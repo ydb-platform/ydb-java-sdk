@@ -130,9 +130,15 @@ public class YdbDiscovery {
     private void scheduleNextTick() {
         if (!isStopped) {
             // With a snapshot hash the next request waits for changes on the server up to the discovery period.
-            // Pessimization and errors reset the snapshot hash
+            // Pessimization and errors reset the snapshot hash and return to the periodic discovery
             if (!snapshotHash.isEmpty()) {
-                currentSchedule = scheduler.schedule(this::runDiscovery, LONG_POLL_INTERVAL_MS, TimeUnit.MILLISECONDS);
+                currentSchedule = scheduler.schedule(() -> {
+                    if (snapshotHash.isEmpty()) {
+                        scheduleNextTick();
+                    } else {
+                        runDiscovery();
+                    }
+                }, LONG_POLL_INTERVAL_MS, TimeUnit.MILLISECONDS);
                 return;
             }
             logger.trace("schedule next discovery in {} seconds", DISCOVERY_PERIOD_MIN_SECONDS);
