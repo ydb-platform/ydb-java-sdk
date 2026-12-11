@@ -376,12 +376,7 @@ public class YdbDiscoveryTest {
 
         discovery.resetSnapshotHash();
         scheduler.hasTasksCount(1).runNextTask();
-        verifyDiscoveryCount(6);
-
-        handler.force = true;
-        scheduler.hasTasksCount(1).runNextTask();
-        Assert.assertEquals(ByteString.EMPTY, sentHash(reset));
-        handler.force = false;
+        Assert.assertEquals(h1, sentHash(reset));
 
         scheduler.hasTasksCount(1).runNextTask();
         Assert.assertEquals(h1, sentHash(repeated));

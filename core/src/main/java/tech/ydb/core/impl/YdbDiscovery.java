@@ -80,7 +80,7 @@ public class YdbDiscovery {
         logger.debug("start periodic discovery task");
         currentSchedule = scheduler.submit(() -> {
             logger.info("Waiting for init discovery...");
-            runDiscovery();
+            runDiscovery(ByteString.EMPTY);
         });
     }
 
@@ -131,14 +131,10 @@ public class YdbDiscovery {
         if (!isStopped) {
             // With a snapshot hash the next request waits for changes on the server up to the discovery period.
             // Pessimization and errors reset the snapshot hash and return to the periodic discovery
-            if (!snapshotHash.isEmpty()) {
-                currentSchedule = scheduler.schedule(() -> {
-                    if (snapshotHash.isEmpty()) {
-                        scheduleNextTick();
-                    } else {
-                        runDiscovery();
-                    }
-                }, LONG_POLL_INTERVAL_MS, TimeUnit.MILLISECONDS);
+            ByteString hash = snapshotHash;
+            if (!hash.isEmpty()) {
+                currentSchedule = scheduler.schedule(() -> runDiscovery(hash), LONG_POLL_INTERVAL_MS,
+                        TimeUnit.MILLISECONDS);
                 return;
             }
             logger.trace("schedule next discovery in {} seconds", DISCOVERY_PERIOD_MIN_SECONDS);
@@ -153,11 +149,11 @@ public class YdbDiscovery {
 
         if (handler.needToForceDiscovery()) {
             logger.debug("launching discovery by endpoint pessimization");
-            runDiscovery();
+            runDiscovery(ByteString.EMPTY);
         } else {
             if (handler.instant().isAfter(lastUpdateTime.plusSeconds(DISCOVERY_PERIOD_NORMAL_SECONDS))) {
                 logger.debug("launching discovery in normal mode");
-                runDiscovery();
+                runDiscovery(ByteString.EMPTY);
             } else {
                 logger.trace("no need to run discovery yet");
                 scheduleNextTick();
@@ -165,7 +161,7 @@ public class YdbDiscovery {
         }
     }
 
-    private void runDiscovery() {
+    private void runDiscovery(ByteString hash) {
         lastUpdateTime = handler.instant();
         try {
             // Execute discovery call outside current context to avoid span propogation
@@ -176,11 +172,11 @@ public class YdbDiscovery {
                 logger.debug("execute list endpoints on {} with timeout {}", transport, discoveryTimeout);
                 DiscoveryProtos.ListEndpointsRequest request = DiscoveryProtos.ListEndpointsRequest.newBuilder()
                         .setDatabase(discoveryDatabase)
-                        .setSnapshotHash(snapshotHash)
+                        .setSnapshotHash(hash)
                         .build();
 
                 GrpcRequestSettings grpcSettings = GrpcRequestSettings.newBuilder()
-                        .withDeadline(snapshotHash.isEmpty() ? discoveryTimeout
+                        .withDeadline(hash.isEmpty() ? discoveryTimeout
                                 : Duration.ofSeconds(DISCOVERY_PERIOD_NORMAL_SECONDS))
                         .build();
 
