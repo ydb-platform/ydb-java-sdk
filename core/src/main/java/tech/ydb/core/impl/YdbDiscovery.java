@@ -93,6 +93,10 @@ public class YdbDiscovery {
         }
     }
 
+    public void resetSnapshotHash() {
+        snapshotHash = ByteString.EMPTY;
+    }
+
     public void waitReady(long millis) throws IllegalStateException {
         if (isStarted) {
             return;
@@ -160,20 +164,18 @@ public class YdbDiscovery {
         try {
             // Execute discovery call outside current context to avoid span propogation
             Context ctx = Context.ROOT.fork();
-            if (handler.needToForceDiscovery()) {
-                snapshotHash = ByteString.EMPTY;
-            }
+            ByteString hash = snapshotHash;
             Context previous = ctx.attach();
             final GrpcTransport transport = handler.createDiscoveryTransport();
             try {
                 logger.debug("execute list endpoints on {} with timeout {}", transport, discoveryTimeout);
                 DiscoveryProtos.ListEndpointsRequest request = DiscoveryProtos.ListEndpointsRequest.newBuilder()
                         .setDatabase(discoveryDatabase)
-                        .setSnapshotHash(snapshotHash)
+                        .setSnapshotHash(hash)
                         .build();
 
                 GrpcRequestSettings grpcSettings = GrpcRequestSettings.newBuilder()
-                        .withDeadline(snapshotHash.isEmpty() ? discoveryTimeout
+                        .withDeadline(hash.isEmpty() ? discoveryTimeout
                                 : Duration.ofSeconds(DISCOVERY_PERIOD_NORMAL_SECONDS))
                         .build();
 
@@ -183,7 +185,7 @@ public class YdbDiscovery {
                                 DiscoveryProtos.ListEndpointsResponse::getOperation,
                                 DiscoveryProtos.ListEndpointsResult.class
                         ))
-                        .whenComplete(this::handleDiscoveryResult);
+                        .whenComplete((res, th) -> handleDiscoveryResult(res, th, hash));
             } catch (Throwable th) {
                 transport.close();
                 throw th;
@@ -191,7 +193,7 @@ public class YdbDiscovery {
                 ctx.detach(previous);
             }
         } catch (Throwable th) {
-            handleDiscoveryResult(null, th);
+            handleDiscoveryResult(null, th, ByteString.EMPTY);
         }
     }
 
@@ -232,8 +234,9 @@ public class YdbDiscovery {
         return e.getAddress();
     }
 
-    private void handleDiscoveryResult(Result<DiscoveryProtos.ListEndpointsResult> response, Throwable th) {
-        if (th == null && !snapshotHash.isEmpty()
+    private void handleDiscoveryResult(Result<DiscoveryProtos.ListEndpointsResult> response, Throwable th,
+            ByteString hash) {
+        if (th == null && !hash.isEmpty()
                 && response.getStatus().getCode() == StatusCode.CLIENT_DEADLINE_EXCEEDED) {
             logger.debug("discovery long polling finished without changes");
             scheduleNextTick();
@@ -266,7 +269,7 @@ public class YdbDiscovery {
             }
 
             logger.debug("successfully received ListEndpoints result with {} endpoints", records.size());
-            snapshotHash = result.getSnapshotHash().equals(snapshotHash) ? ByteString.EMPTY : result.getSnapshotHash();
+            snapshotHash = result.getSnapshotHash().equals(hash) ? ByteString.EMPTY : result.getSnapshotHash();
             handleOk(result.getSelfLocation(), piles, records);
         } catch (UnexpectedResultException ex) {
             logger.warn("discovery fail {}", response);

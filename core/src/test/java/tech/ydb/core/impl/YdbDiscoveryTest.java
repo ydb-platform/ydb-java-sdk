@@ -338,12 +338,12 @@ public class YdbDiscoveryTest {
         MockedCall.DiscoveryCall changed = Mockito.spy(discovery(h2, e1, e2));
         MockedCall.DiscoveryCall failed = Mockito.spy(reply(Status.UNAVAILABLE, null));
         MockedCall.DiscoveryCall pessimized = Mockito.spy(discovery(h1, e1));
-        MockedCall.DiscoveryCall forcedPoll = Mockito.spy(discovery(h1, e1));
+        MockedCall.DiscoveryCall reset = Mockito.spy(discovery(h1, e1));
         MockedCall.DiscoveryCall repeated = Mockito.spy(discovery(h1, e1));
         MockedCall.DiscoveryCall periodic = Mockito.spy(discovery(h1, e1));
 
         Mockito.when(channel.newCall(Mockito.eq(DiscoveryServiceGrpc.getListEndpointsMethod()), Mockito.any()))
-                .thenReturn(first, unchanged, changed, failed, pessimized, forcedPoll, repeated, periodic);
+                .thenReturn(first, unchanged, changed, failed, pessimized, reset, repeated, periodic);
 
         TestHandler handler = new TestHandler();
         YdbDiscovery discovery = new YdbDiscovery(handler, scheduler, "/long", Duration.ofMillis(100));
@@ -366,10 +366,11 @@ public class YdbDiscoveryTest {
         handler.force = true;
         scheduler.hasTasksCount(1).runNextTask();
         Assert.assertEquals(ByteString.EMPTY, sentHash(pessimized));
-
-        scheduler.hasTasksCount(1).runNextTask();
-        Assert.assertEquals(ByteString.EMPTY, sentHash(forcedPoll));
         handler.force = false;
+
+        discovery.resetSnapshotHash();
+        scheduler.hasTasksCount(1).runNextTask();
+        Assert.assertEquals(ByteString.EMPTY, sentHash(reset));
 
         scheduler.hasTasksCount(1).runNextTask();
         Assert.assertEquals(h1, sentHash(repeated));
