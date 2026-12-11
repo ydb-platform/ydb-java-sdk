@@ -234,8 +234,7 @@ public class YdbDiscovery {
     }
 
     private void handleDiscoveryResult(Result<DiscoveryProtos.ListEndpointsResult> response, Throwable th) {
-        if (th == null && !snapshotHash.isEmpty()
-                && response.getStatus().getCode() == StatusCode.CLIENT_DEADLINE_EXCEEDED) {
+        if (th == null && response.getStatus().getCode() == StatusCode.CLIENT_DEADLINE_EXCEEDED) {
             logger.debug("discovery long polling finished without changes");
             scheduleNextTick();
             return;
