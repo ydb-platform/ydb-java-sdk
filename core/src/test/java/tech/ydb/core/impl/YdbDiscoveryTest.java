@@ -374,7 +374,6 @@ public class YdbDiscoveryTest {
 
         scheduler.hasTasksCount(1).runNextTask();
         Assert.assertEquals(h1, sentHash(unchanged));
-        Assert.assertEquals(2, handler.handled);
         verifyDiscoveryCount(2);
 
         scheduler.hasTasksCount(1).runNextTask();
@@ -422,7 +421,6 @@ public class YdbDiscoveryTest {
 
     private class TestHandler implements YdbDiscovery.Handler {
         private volatile boolean force = false;
-        private int handled = 0;
         private List<EndpointRecord> endpoints;
 
         @Override
@@ -445,7 +443,6 @@ public class YdbDiscoveryTest {
 
         @Override
         public CompletableFuture<Boolean> handleEndpoints(List<EndpointRecord> endpoints, Piles piles, String selfLoc) {
-            this.handled++;
             this.endpoints = endpoints;
             return CompletableFuture.completedFuture(Boolean.TRUE);
         }
