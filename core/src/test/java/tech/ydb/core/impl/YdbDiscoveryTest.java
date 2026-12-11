@@ -8,10 +8,12 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import com.google.protobuf.Any;
 import com.google.protobuf.ByteString;
 import io.grpc.ConnectivityState;
+import io.grpc.Context;
 import io.grpc.ManagedChannel;
 import io.grpc.Status;
 import org.junit.Assert;
@@ -319,6 +321,18 @@ public class YdbDiscoveryTest {
         };
     }
 
+    private static MockedCall.DiscoveryCall untilCancelled(AtomicBoolean cancelled) {
+        return new MockedCall.DiscoveryCall(Runnable::run) {
+            @Override
+            protected void complete(Listener<DiscoveryProtos.ListEndpointsResponse> listener) {
+                Context.current().addListener(ctx -> {
+                    cancelled.set(true);
+                    listener.onClose(Status.CANCELLED, null);
+                }, Runnable::run);
+            }
+        };
+    }
+
     private static ByteString sentHash(MockedCall<DiscoveryProtos.ListEndpointsRequest, ?> call) {
         ArgumentCaptor<DiscoveryProtos.ListEndpointsRequest> request =
                 ArgumentCaptor.forClass(DiscoveryProtos.ListEndpointsRequest.class);
@@ -338,10 +352,18 @@ public class YdbDiscoveryTest {
         MockedCall.DiscoveryCall changed = Mockito.spy(discovery(h2, e1, e2));
         MockedCall.DiscoveryCall failed = Mockito.spy(reply(Status.UNAVAILABLE, null));
         MockedCall.DiscoveryCall pessimized = Mockito.spy(discovery(h1, e1));
-        MockedCall.DiscoveryCall polled = Mockito.spy(discovery(h1, e1));
+        MockedCall.DiscoveryCall forcedPoll = Mockito.spy(discovery(h1, e1));
+        AtomicBoolean pollCancelled = new AtomicBoolean();
+        MockedCall.DiscoveryCall hanging = Mockito.spy(untilCancelled(pollCancelled));
+        MockedCall.DiscoveryCall forced = Mockito.spy(discovery(h1, e1));
+        MockedCall.DiscoveryCall repeated = Mockito.spy(discovery(h1, e1));
+        MockedCall.DiscoveryCall periodic = Mockito.spy(discovery(h1, e1));
+        AtomicBoolean stopCancelled = new AtomicBoolean();
+        MockedCall.DiscoveryCall stopped = Mockito.spy(untilCancelled(stopCancelled));
 
         Mockito.when(channel.newCall(Mockito.eq(DiscoveryServiceGrpc.getListEndpointsMethod()), Mockito.any()))
-                .thenReturn(first, unchanged, changed, failed, pessimized, polled);
+                .thenReturn(first, unchanged, changed, failed, pessimized, forcedPoll, hanging, forced, repeated,
+                        periodic, stopped);
 
         TestHandler handler = new TestHandler();
         YdbDiscovery discovery = new YdbDiscovery(handler, scheduler, "/long", Duration.ofMillis(100));
@@ -352,7 +374,8 @@ public class YdbDiscoveryTest {
 
         scheduler.hasTasksCount(1).runNextTask();
         Assert.assertEquals(h1, sentHash(unchanged));
-        Assert.assertEquals(1, handler.resets);
+        Assert.assertEquals(2, handler.handled);
+        verifyDiscoveryCount(2);
 
         scheduler.hasTasksCount(1).runNextTask();
         Assert.assertEquals(h1, sentHash(changed));
@@ -366,15 +389,38 @@ public class YdbDiscoveryTest {
         Assert.assertEquals(ByteString.EMPTY, sentHash(pessimized));
 
         scheduler.hasTasksCount(1).runNextTask();
-        Assert.assertEquals(h1, sentHash(polled));
-        verifyDiscoveryCount(6);
+        Assert.assertEquals(ByteString.EMPTY, sentHash(forcedPoll));
+        handler.force = false;
 
+        scheduler.hasTasksCount(1).runNextTask();
+        Assert.assertEquals(h1, sentHash(hanging));
+        scheduler.hasTasksCount(0);
+
+        handler.force = true;
+        discovery.cancelLongPolling();
+        Assert.assertTrue(pollCancelled.get());
+        scheduler.hasTasksCount(1).runNextTask();
+        Assert.assertEquals(ByteString.EMPTY, sentHash(forced));
+        handler.force = false;
+
+        scheduler.hasTasksCount(1).runNextTask();
+        Assert.assertEquals(h1, sentHash(repeated));
+
+        clock.goToFuture(clock.instant().plusSeconds(61));
+        scheduler.hasTasksCount(1).runNextTask();
+        Assert.assertEquals(ByteString.EMPTY, sentHash(periodic));
+
+        scheduler.hasTasksCount(1).runNextTask();
+        Assert.assertEquals(h1, sentHash(stopped));
         discovery.stop();
+        Assert.assertTrue(stopCancelled.get());
+        scheduler.hasTasksCount(0);
+        verifyDiscoveryCount(11);
     }
 
     private class TestHandler implements YdbDiscovery.Handler {
         private volatile boolean force = false;
-        private int resets = 0;
+        private int handled = 0;
         private List<EndpointRecord> endpoints;
 
         @Override
@@ -396,12 +442,8 @@ public class YdbDiscoveryTest {
         }
 
         @Override
-        public void resetPessimization() {
-            resets++;
-        }
-
-        @Override
         public CompletableFuture<Boolean> handleEndpoints(List<EndpointRecord> endpoints, Piles piles, String selfLoc) {
+            this.handled++;
             this.endpoints = endpoints;
             return CompletableFuture.completedFuture(Boolean.TRUE);
         }

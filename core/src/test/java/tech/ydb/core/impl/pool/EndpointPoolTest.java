@@ -400,12 +400,6 @@ public class EndpointPoolTest {
         check(pool.getEndpoint(EMPTY, empty())).hostname("n1.ydb.tech").nodeID(1).port(12341);
         Mockito.verify(random, Mockito.times(4)).nextInt(4);
 
-        // resetPessimization keeps the local nodes preferred
-        pool.resetPessimization();
-        check(pool).records(4).knownNodes(4).needToReDiscovery(false).bestEndpointsCount(2);
-        check(pool).record(0).hostname("n1.ydb.tech").nodeID(1).port(12341);
-        check(pool).record(1).hostname("n2.ydb.tech").nodeID(2).port(12342);
-
         // setNewState reset all
         pool.setNewState("DC3", Piles.EMPTY, list(
                 endpoint(1, "n1.ydb.tech", 12341, "DC1"),

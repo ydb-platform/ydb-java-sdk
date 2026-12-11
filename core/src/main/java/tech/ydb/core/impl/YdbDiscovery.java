@@ -44,6 +44,8 @@ public class YdbDiscovery {
     // Interval between discovery requests when pessimization threshold is exceeded
     private static final long DISCOVERY_PERIOD_MIN_SECONDS = 5;
     private static final long LONG_POLL_INTERVAL_MS = 250;
+    private static final DiscoveryProtos.ListEndpointsResult EMPTY_RESULT =
+            DiscoveryProtos.ListEndpointsResult.getDefaultInstance();
 
     private static final Logger logger = LoggerFactory.getLogger(YdbDiscovery.class);
 
@@ -51,7 +53,6 @@ public class YdbDiscovery {
         Instant instant();
         GrpcTransport createDiscoveryTransport();
         boolean needToForceDiscovery();
-        void resetPessimization();
         CompletableFuture<Boolean> handleEndpoints(List<EndpointRecord> endpoints, Piles piles, String selfLocation);
     }
 
@@ -67,7 +68,8 @@ public class YdbDiscovery {
     private volatile boolean isStarted = false;
     private volatile boolean isStopped = false;
     private volatile Throwable lastException = null;
-    private volatile ByteString snapshotHash = ByteString.EMPTY;
+    private volatile Context.CancellableContext currentRequest = null;
+    private volatile DiscoveryProtos.ListEndpointsResult lastResult = EMPTY_RESULT;
 
     public YdbDiscovery(Handler handler, ScheduledExecutorService scheduler, String database, Duration timeout) {
         this.handler = handler;
@@ -92,10 +94,15 @@ public class YdbDiscovery {
             currentSchedule.cancel(false);
             currentSchedule = null;
         }
+        if (currentRequest != null) {
+            currentRequest.cancel(null);
+        }
     }
 
-    public boolean isLongPolling() {
-        return !snapshotHash.isEmpty();
+    public void cancelLongPolling() {
+        if (!lastResult.getSnapshotHash().isEmpty()) {
+            currentRequest.cancel(null);
+        }
     }
 
     public void waitReady(long millis) throws IllegalStateException {
@@ -130,9 +137,9 @@ public class YdbDiscovery {
 
     private void scheduleNextTick() {
         if (!isStopped) {
-            // With a snapshot hash the next request waits for changes on the server up to the discovery period, so
-            // endpoints pessimization is reset without discovery. Errors fall back to the periodic discovery
-            if (!snapshotHash.isEmpty()) {
+            // With a snapshot hash the next request waits for changes on the server up to the discovery period and
+            // without changes the last result is applied again. Pessimization and errors reset the snapshot hash
+            if (!lastResult.getSnapshotHash().isEmpty()) {
                 currentSchedule = scheduler.schedule(this::runDiscovery, LONG_POLL_INTERVAL_MS, TimeUnit.MILLISECONDS);
                 return;
             }
@@ -164,7 +171,12 @@ public class YdbDiscovery {
         lastUpdateTime = handler.instant();
         try {
             // Execute discovery call outside current context to avoid span propogation
-            Context ctx = Context.ROOT.fork();
+            Context.CancellableContext ctx = Context.ROOT.withCancellation();
+            currentRequest = ctx;
+            if (handler.needToForceDiscovery()) {
+                lastResult = EMPTY_RESULT;
+            }
+            ByteString snapshotHash = lastResult.getSnapshotHash();
             Context previous = ctx.attach();
             final GrpcTransport transport = handler.createDiscoveryTransport();
             try {
@@ -198,7 +210,7 @@ public class YdbDiscovery {
     }
 
     private void handleThrowable(Throwable th) {
-        snapshotHash = ByteString.EMPTY;
+        lastResult = EMPTY_RESULT;
         readyLock.lock();
         try {
             lastException = th;
@@ -235,11 +247,17 @@ public class YdbDiscovery {
     }
 
     private void handleDiscoveryResult(Result<DiscoveryProtos.ListEndpointsResult> response, Throwable th) {
-        if (th == null && !snapshotHash.isEmpty()
+        if (th == null && response.getStatus().getCode() == StatusCode.CLIENT_CANCELLED) {
+            logger.debug("discovery request is cancelled");
+            lastResult = EMPTY_RESULT;
+            scheduleNextTick();
+            return;
+        }
+
+        if (th == null && !lastResult.getSnapshotHash().isEmpty()
                 && response.getStatus().getCode() == StatusCode.CLIENT_DEADLINE_EXCEEDED) {
             logger.debug("discovery long polling finished without changes");
-            handler.resetPessimization();
-            scheduleNextTick();
+            applyResult(lastResult);
             return;
         }
 
@@ -258,22 +276,24 @@ public class YdbDiscovery {
                 return;
             }
 
-
-            Piles piles = new Piles(result.getPileStatesList());
-            List<EndpointRecord> records = new ArrayList<>(result.getEndpointsCount());
-            for (EndpointInfo e: result.getEndpointsList()) {
-                String addr = getAddress(e);
-                logger.debug("address {} will be used to connect to node {}", addr, e.getAddress());
-                records.add(new EndpointRecord(addr, e.getPort(), e.getNodeId(), e.getLocation(), e.getBridgePileName(),
-                        e.getSslTargetNameOverride()));
-            }
-
-            logger.debug("successfully received ListEndpoints result with {} endpoints", records.size());
-            snapshotHash = result.getSnapshotHash();
-            handleOk(result.getSelfLocation(), piles, records);
+            logger.debug("successfully received ListEndpoints result with {} endpoints", result.getEndpointsCount());
+            lastResult = result.getSnapshotHash().equals(lastResult.getSnapshotHash()) ? EMPTY_RESULT : result;
+            applyResult(result);
         } catch (UnexpectedResultException ex) {
             logger.warn("discovery fail {}", response);
             handleThrowable(ex);
         }
+    }
+
+    private void applyResult(DiscoveryProtos.ListEndpointsResult result) {
+        Piles piles = new Piles(result.getPileStatesList());
+        List<EndpointRecord> records = new ArrayList<>(result.getEndpointsCount());
+        for (EndpointInfo e: result.getEndpointsList()) {
+            String addr = getAddress(e);
+            logger.debug("address {} will be used to connect to node {}", addr, e.getAddress());
+            records.add(new EndpointRecord(addr, e.getPort(), e.getNodeId(), e.getLocation(), e.getBridgePileName(),
+                    e.getSslTargetNameOverride()));
+        }
+        handleOk(result.getSelfLocation(), piles, records);
     }
 }

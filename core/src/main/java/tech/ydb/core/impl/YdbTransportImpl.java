@@ -131,8 +131,8 @@ public class YdbTransportImpl extends BaseGrpcTransport {
     protected void pessimizeEndpoint(EndpointRecord endpoint, String reason) {
         endpointPool.pessimizeEndpoint(endpoint, reason);
 
-        if (discovery.isLongPolling() && endpointPool.needToRunDiscovery()) {
-            endpointPool.resetPessimization();
+        if (endpointPool.needToRunDiscovery()) {
+            discovery.cancelLongPolling();
         }
     }
 
@@ -151,11 +151,6 @@ public class YdbTransportImpl extends BaseGrpcTransport {
         @Override
         public boolean needToForceDiscovery() {
             return endpointPool.needToRunDiscovery();
-        }
-
-        @Override
-        public void resetPessimization() {
-            endpointPool.resetPessimization();
         }
 
         @Override
