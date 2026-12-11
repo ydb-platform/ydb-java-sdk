@@ -130,6 +130,7 @@ public class YdbTransportImpl extends BaseGrpcTransport {
     @Override
     protected void pessimizeEndpoint(EndpointRecord endpoint, String reason) {
         endpointPool.pessimizeEndpoint(endpoint, reason);
+        discovery.resetSnapshotHash();
     }
 
     private class DiscoveryHandler implements YdbDiscovery.Handler {

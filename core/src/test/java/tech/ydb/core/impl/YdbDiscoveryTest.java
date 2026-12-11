@@ -9,11 +9,15 @@ import java.util.concurrent.CompletionException;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
+import com.google.protobuf.Any;
+import com.google.protobuf.ByteString;
 import io.grpc.ConnectivityState;
 import io.grpc.ManagedChannel;
+import io.grpc.Status;
 import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 
 import tech.ydb.core.StatusCode;
@@ -23,6 +27,9 @@ import tech.ydb.core.impl.auth.AuthCallOptions;
 import tech.ydb.core.impl.pool.EndpointRecord;
 import tech.ydb.core.impl.pool.ManagedChannelFactory;
 import tech.ydb.core.impl.pool.Piles;
+import tech.ydb.proto.OperationProtos;
+import tech.ydb.proto.StatusCodesProtos;
+import tech.ydb.proto.discovery.DiscoveryProtos;
 import tech.ydb.proto.discovery.v1.DiscoveryServiceGrpc;
 
 
@@ -282,6 +289,102 @@ public class YdbDiscoveryTest {
         UnexpectedResultException ex5 = checkFutureException(req5, "Discovery failed", UnexpectedResultException.class);
         Assert.assertEquals(StatusCode.CLIENT_INTERNAL_ERROR, ex5.getStatus().getCode());
         Assert.assertEquals("Test io problem, code: CLIENT_INTERNAL_ERROR", ex5.getMessage());
+
+        discovery.stop();
+    }
+
+    private static MockedCall.DiscoveryCall discovery(ByteString hash, EndpointRecord... endpoints) {
+        DiscoveryProtos.ListEndpointsResult.Builder result = DiscoveryProtos.ListEndpointsResult.newBuilder()
+                .setSnapshotHash(hash);
+        for (EndpointRecord e : endpoints) {
+            result.addEndpoints(DiscoveryProtos.EndpointInfo.newBuilder().setAddress(e.getHost()).setPort(e.getPort()));
+        }
+        OperationProtos.Operation operation = OperationProtos.Operation.newBuilder()
+                .setReady(true)
+                .setStatus(StatusCodesProtos.StatusIds.StatusCode.SUCCESS)
+                .setResult(Any.pack(result.build()))
+                .build();
+        return reply(Status.OK, DiscoveryProtos.ListEndpointsResponse.newBuilder().setOperation(operation).build());
+    }
+
+    private static MockedCall.DiscoveryCall reply(Status status, DiscoveryProtos.ListEndpointsResponse response) {
+        return new MockedCall.DiscoveryCall(Runnable::run) {
+            @Override
+            protected void complete(Listener<DiscoveryProtos.ListEndpointsResponse> listener) {
+                if (response != null) {
+                    listener.onMessage(response);
+                }
+                listener.onClose(status, null);
+            }
+        };
+    }
+
+    private static ByteString sentHash(MockedCall<DiscoveryProtos.ListEndpointsRequest, ?> call) {
+        ArgumentCaptor<DiscoveryProtos.ListEndpointsRequest> request =
+                ArgumentCaptor.forClass(DiscoveryProtos.ListEndpointsRequest.class);
+        Mockito.verify(call).sendMessage(request.capture());
+        return request.getValue().getSnapshotHash();
+    }
+
+    @Test
+    public void longPollingTest() {
+        ByteString h1 = ByteString.copyFromUtf8("h1");
+        ByteString h2 = ByteString.copyFromUtf8("h2");
+        EndpointRecord e1 = new EndpointRecord("localhost", 12340);
+        EndpointRecord e2 = new EndpointRecord("localhost", 12341);
+
+        MockedCall.DiscoveryCall timeout = reply(Status.DEADLINE_EXCEEDED, null);
+        MockedCall.DiscoveryCall first = Mockito.spy(discovery(h1, e1));
+        MockedCall.DiscoveryCall unchanged = Mockito.spy(reply(Status.DEADLINE_EXCEEDED, null));
+        MockedCall.DiscoveryCall changed = Mockito.spy(discovery(h2, e1, e2));
+        MockedCall.DiscoveryCall failed = Mockito.spy(reply(Status.UNAVAILABLE, null));
+        MockedCall.DiscoveryCall pessimized = Mockito.spy(discovery(h1, e1));
+        MockedCall.DiscoveryCall reset = Mockito.spy(discovery(h1, e1));
+        MockedCall.DiscoveryCall repeated = Mockito.spy(discovery(h1, e1));
+        MockedCall.DiscoveryCall periodic = Mockito.spy(discovery(h1, e1));
+
+        Mockito.when(channel.newCall(Mockito.eq(DiscoveryServiceGrpc.getListEndpointsMethod()), Mockito.any()))
+                .thenReturn(timeout, first, unchanged, changed, failed, pessimized, reset, repeated, periodic);
+
+        TestHandler handler = new TestHandler();
+        YdbDiscovery discovery = new YdbDiscovery(handler, scheduler, "/long", Duration.ofMillis(100));
+        discovery.start();
+
+        CompletableFuture<Boolean> init = createWaitingFuture(discovery);
+        scheduler.hasTasksCount(1).runNextTask();
+        checkFutureException(init, "Discovery failed", UnexpectedResultException.class);
+
+        clock.goToFuture(clock.instant().plusSeconds(61));
+        scheduler.hasTasksCount(1).runNextTask();
+        Assert.assertEquals(ByteString.EMPTY, sentHash(first));
+
+        scheduler.hasTasksCount(1).runNextTask();
+        Assert.assertEquals(h1, sentHash(unchanged));
+        verifyDiscoveryCount(3);
+
+        scheduler.hasTasksCount(1).runNextTask();
+        Assert.assertEquals(h1, sentHash(changed));
+        Assert.assertEquals(2, handler.endpoints.size());
+
+        scheduler.hasTasksCount(1).runNextTask();
+        Assert.assertEquals(h2, sentHash(failed));
+
+        handler.force = true;
+        scheduler.hasTasksCount(1).runNextTask();
+        Assert.assertEquals(ByteString.EMPTY, sentHash(pessimized));
+        handler.force = false;
+
+        discovery.resetSnapshotHash();
+        scheduler.hasTasksCount(1).runNextTask();
+        Assert.assertEquals(h1, sentHash(reset));
+
+        scheduler.hasTasksCount(1).runNextTask();
+        Assert.assertEquals(h1, sentHash(repeated));
+
+        clock.goToFuture(clock.instant().plusSeconds(61));
+        scheduler.hasTasksCount(1).runNextTask();
+        Assert.assertEquals(ByteString.EMPTY, sentHash(periodic));
+        verifyDiscoveryCount(9);
 
         discovery.stop();
     }
