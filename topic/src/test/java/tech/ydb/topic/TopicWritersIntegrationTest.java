@@ -657,6 +657,8 @@ public class TopicWritersIntegrationTest {
 
             writer.send(Message.newBuilder().setData(msg1).setSeqNo(1).build(), ss1);
             writer.send(Message.newBuilder().setData(msg2).setSeqNo(2).build(), ss1);
+            // wait for acks of tx1 messages, otherwise NOT_FOUND of tx2 can close the stream before them
+            writer.flush();
 
             tx2.rollback().join();
 
