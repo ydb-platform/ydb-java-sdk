@@ -60,12 +60,15 @@ public class YdbDiscovery {
     private final Duration discoveryTimeout;
     private final ReentrantLock readyLock = new ReentrantLock();
     private final Condition readyCondition = readyLock.newCondition();
+    private final Object scheduleLock = new Object();
 
     private volatile Instant lastUpdateTime;
-    private volatile Future<?> currentSchedule = null;
+    private Future<?> currentSchedule = null;
     private volatile boolean isStarted = false;
     private volatile boolean isStopped = false;
-    private volatile Throwable lastException = null;
+    private boolean retryInitialFailure = true;
+    private Throwable lastException = null;
+    private long failedAttempts = 0;
     private volatile ByteString snapshotHash = ByteString.EMPTY;
 
     public YdbDiscovery(Handler handler, ScheduledExecutorService scheduler, String database, Duration timeout) {
@@ -78,23 +81,43 @@ public class YdbDiscovery {
 
     public void start() {
         logger.debug("start periodic discovery task");
-        currentSchedule = scheduler.submit(() -> {
+        Future<?> initialDiscovery = scheduler.submit(() -> {
             logger.info("Waiting for init discovery...");
             runDiscovery(ByteString.EMPTY);
         });
+
+        synchronized (scheduleLock) {
+            if (isStopped) {
+                initialDiscovery.cancel(false);
+            } else if (currentSchedule == null) {
+                // Discovery can schedule its next tick before submit returns.
+                currentSchedule = initialDiscovery;
+            }
+        }
     }
 
     public void stop() {
         logger.debug("stopping PeriodicDiscoveryTask");
-        isStopped = true;
-        if (currentSchedule != null) {
-            currentSchedule.cancel(false);
-            currentSchedule = null;
+
+        synchronized (scheduleLock) {
+            isStopped = true;
+
+            if (currentSchedule != null) {
+                currentSchedule.cancel(false);
+                currentSchedule = null;
+            }
         }
     }
 
     public void resetSnapshotHash() {
         snapshotHash = ByteString.EMPTY;
+    }
+
+    void startAndWait() {
+        // A failed synchronous build closes the transport. Keep the first failure for its waiter.
+        retryInitialFailure = false;
+        start();
+        waitReady(-1);
     }
 
     public void waitReady(long millis) throws IllegalStateException {
@@ -105,30 +128,37 @@ public class YdbDiscovery {
         readyLock.lock();
 
         try {
-            if (isStarted) {
-                return;
+            // Startup observes a failure even if discovery finished before the waiter arrived.
+            // A request on an asynchronous transport can wait for the next discovery attempt.
+            long observedFailures = retryInitialFailure ? failedAttempts : 0;
+            long timeout = millis > 0 ? millis : discoveryTimeout.toMillis();
+            long remaining = TimeUnit.MILLISECONDS.toNanos(timeout);
+
+            while (!isStarted && failedAttempts == observedFailures && remaining > 0) {
+                remaining = readyCondition.awaitNanos(remaining);
             }
 
-            long timeout = millis > 0 ? millis : discoveryTimeout.toMillis();
-            readyCondition.await(timeout, TimeUnit.MILLISECONDS);
-        } catch (InterruptedException ex) {
-            Thread.currentThread().interrupt();
-            lastException = new IllegalStateException("Discovery waiting interrupted", ex);
-        } finally {
-            readyLock.unlock();
-        }
+            if (!isStarted) {
+                if (lastException != null) {
+                    throw new IllegalStateException("Discovery failed", lastException);
+                }
 
-        if (!isStarted) {
-            if (lastException != null) {
-                throw new IllegalStateException("Discovery failed", lastException);
-            } else {
                 throw new IllegalStateException("Discovery is not ready");
             }
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Discovery waiting interrupted", ex);
+        } finally {
+            readyLock.unlock();
         }
     }
 
     private void scheduleNextTick() {
-        if (!isStopped) {
+        synchronized (scheduleLock) {
+            if (isStopped) {
+                return;
+            }
+
             // With a snapshot hash the next request waits for changes on the server up to the discovery period.
             // Pessimization and errors reset the snapshot hash and return to the periodic discovery
             ByteString hash = snapshotHash;
@@ -162,6 +192,10 @@ public class YdbDiscovery {
     }
 
     private void runDiscovery(ByteString hash) {
+        if (isStopped) {
+            return;
+        }
+
         lastUpdateTime = handler.instant();
         try {
             // Execute discovery call outside current context to avoid span propogation
@@ -203,10 +237,14 @@ public class YdbDiscovery {
         readyLock.lock();
         try {
             lastException = th;
-            scheduleNextTick();
+            failedAttempts++;
             readyCondition.signalAll();
         } finally {
             readyLock.unlock();
+        }
+
+        if (isStarted || retryInitialFailure) {
+            scheduleNextTick();
         }
     }
 

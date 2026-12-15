@@ -69,10 +69,10 @@ public class YdbTransportImpl extends BaseGrpcTransport {
             endpointPool.setNewState(null, Piles.EMPTY, Collections.singletonList(serverEndpoint));
         }
 
-        discovery.start();
-
         if (mode == GrpcTransportBuilder.InitMode.SYNC) {
-            discovery.waitReady(-1);
+            discovery.startAndWait();
+        } else {
+            discovery.start();
         }
     }
 
