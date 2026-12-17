@@ -242,6 +242,16 @@ public class YdbDiscovery {
             return;
         }
 
+        if (th == null && !snapshotHash.isEmpty() && response.getStatus().getCode() == StatusCode.ABORTED) {
+            // TriggerRediscovery on the server: ListEndpoints is repeated at once without the snapshot hash
+            logger.info("discovery long polling is aborted by the server");
+            snapshotHash = ByteString.EMPTY;
+            if (!isStopped) {
+                currentSchedule = scheduler.submit(() -> runDiscovery(ByteString.EMPTY));
+            }
+            return;
+        }
+
         if (th != null) {
             Throwable cause = FutureTools.unwrapCompletionException(th);
             logger.warn("couldn't perform discovery with exception", cause);
