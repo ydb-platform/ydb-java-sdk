@@ -186,7 +186,7 @@ public class YdbDiscovery {
                                 DiscoveryProtos.ListEndpointsResponse::getOperation,
                                 DiscoveryProtos.ListEndpointsResult.class
                         ))
-                        .whenComplete(this::handleDiscoveryResult);
+                        .whenComplete((res, ex) -> handleDiscoveryResult(hash, res, ex));
             } catch (Throwable th) {
                 transport.close();
                 throw th;
@@ -194,7 +194,7 @@ public class YdbDiscovery {
                 ctx.detach(previous);
             }
         } catch (Throwable th) {
-            handleDiscoveryResult(null, th);
+            handleDiscoveryResult(hash, null, th);
         }
     }
 
@@ -235,19 +235,20 @@ public class YdbDiscovery {
         return e.getAddress();
     }
 
-    private void handleDiscoveryResult(Result<DiscoveryProtos.ListEndpointsResult> response, Throwable th) {
+    private void handleDiscoveryResult(ByteString hash, Result<DiscoveryProtos.ListEndpointsResult> response,
+            Throwable th) {
         if (th == null && isStarted && response.getStatus().getCode() == StatusCode.CLIENT_DEADLINE_EXCEEDED) {
             logger.debug("discovery long polling finished without changes");
             scheduleNextTick();
             return;
         }
 
-        if (th == null && !snapshotHash.isEmpty() && response.getStatus().getCode() == StatusCode.ABORTED) {
+        if (th == null && !hash.isEmpty() && response.getStatus().getCode() == StatusCode.ABORTED) {
             // TriggerRediscovery on the server: ListEndpoints is repeated at once without the snapshot hash
             logger.info("discovery long polling is aborted by the server");
             snapshotHash = ByteString.EMPTY;
             if (!isStopped) {
-                currentSchedule = scheduler.submit(() -> runDiscovery(ByteString.EMPTY));
+                runDiscovery(ByteString.EMPTY);
             }
             return;
         }

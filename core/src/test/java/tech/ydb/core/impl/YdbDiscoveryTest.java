@@ -409,6 +409,8 @@ public class YdbDiscoveryTest {
         discovery.start();
 
         scheduler.hasTasksCount(1).runNextTask();
+        // pessimization resets the snapshot hash while the long poll is still waiting
+        discovery.resetSnapshotHash();
         scheduler.hasTasksCount(1).runNextTask();
         Assert.assertEquals(h1, sentHash(aborted));
         // TriggerRediscovery: the full discovery is repeated without waiting for the next tick
@@ -416,6 +418,7 @@ public class YdbDiscoveryTest {
         verifyDiscoveryCount(3);
 
         discovery.stop();
+        scheduler.hasNoTasks();
     }
 
     private class TestHandler implements YdbDiscovery.Handler {
