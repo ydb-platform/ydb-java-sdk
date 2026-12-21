@@ -162,6 +162,10 @@ public class YdbDiscovery {
     }
 
     private void runDiscovery(ByteString hash) {
+        if (isStopped) {
+            return;
+        }
+
         lastUpdateTime = handler.instant();
         try {
             // Execute discovery call outside current context to avoid span propogation
@@ -247,9 +251,7 @@ public class YdbDiscovery {
             // TriggerRediscovery on the server: ListEndpoints is repeated at once without the snapshot hash
             logger.info("discovery long polling is aborted by the server");
             snapshotHash = ByteString.EMPTY;
-            if (!isStopped) {
-                runDiscovery(ByteString.EMPTY);
-            }
+            runDiscovery(ByteString.EMPTY);
             return;
         }
 
