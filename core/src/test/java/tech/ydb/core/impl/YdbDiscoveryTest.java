@@ -389,6 +389,38 @@ public class YdbDiscoveryTest {
         discovery.stop();
     }
 
+    @Test
+    public void longPollingAbortedTest() {
+        ByteString h1 = ByteString.copyFromUtf8("h1");
+        EndpointRecord e1 = new EndpointRecord("localhost", 12340);
+        OperationProtos.Operation abortedOperation = OperationProtos.Operation.newBuilder()
+                .setReady(true)
+                .setStatus(StatusCodesProtos.StatusIds.StatusCode.ABORTED)
+                .build();
+
+        MockedCall.DiscoveryCall aborted = Mockito.spy(reply(Status.OK,
+                DiscoveryProtos.ListEndpointsResponse.newBuilder().setOperation(abortedOperation).build()));
+        MockedCall.DiscoveryCall repeated = Mockito.spy(discovery(h1, e1));
+
+        Mockito.when(channel.newCall(Mockito.eq(DiscoveryServiceGrpc.getListEndpointsMethod()), Mockito.any()))
+                .thenReturn(discovery(h1, e1), aborted, repeated);
+
+        YdbDiscovery discovery = new YdbDiscovery(new TestHandler(), scheduler, "/aborted", Duration.ofMillis(100));
+        discovery.start();
+
+        scheduler.hasTasksCount(1).runNextTask();
+        // pessimization resets the snapshot hash while the long poll is still waiting
+        discovery.resetSnapshotHash();
+        scheduler.hasTasksCount(1).runNextTask();
+        Assert.assertEquals(h1, sentHash(aborted));
+        // TriggerRediscovery: the full discovery is repeated without waiting for the next tick
+        Assert.assertEquals(ByteString.EMPTY, sentHash(repeated));
+        verifyDiscoveryCount(3);
+
+        discovery.stop();
+        scheduler.hasNoTasks();
+    }
+
     private class TestHandler implements YdbDiscovery.Handler {
         private volatile boolean force = false;
         private List<EndpointRecord> endpoints;
