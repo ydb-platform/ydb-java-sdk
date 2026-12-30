@@ -141,6 +141,16 @@ public class WaitingQueue<T> implements AutoCloseable {
             }
             return;
         }
+        destroyRemoved(object);
+    }
+
+    public void deleteIfIdle(T object) {
+        if (idle.remove(object)) {
+            destroyRemoved(object);
+        }
+    }
+
+    private void destroyRemoved(T object) {
         queueSize.decrementAndGet();
         handler.destroy(object, PoolMetrics.Reason.UNKNOWN);
 

@@ -281,6 +281,34 @@ public class PoolMetricsTest {
     }
 
     @Test
+    public void stoppedIdleSessionIsDeletedImmediately() {
+        try (SessionPool pool = createPool(1, 1)) {
+            acquireReady(pool).close();
+            Assert.assertEquals(1, pool.getStats().getIdleCount());
+
+            rpc.completeAttach(Status.SUCCESS);
+
+            Assert.assertEquals(0, pool.getStats().getIdleCount());
+            Assert.assertEquals(1, pool.getStats().getDeletedTotal());
+            verifyClosed("attach_closed");
+        }
+    }
+
+    @Test
+    public void idleSessionIsDeletedImmediatelyOnAttachStreamFailure() {
+        try (SessionPool pool = createPool(1, 1)) {
+            acquireReady(pool).close();
+            Assert.assertEquals(1, pool.getStats().getIdleCount());
+
+            rpc.failAttach(new RuntimeException("transport failure"));
+
+            Assert.assertEquals(0, pool.getStats().getIdleCount());
+            Assert.assertEquals(1, pool.getStats().getDeletedTotal());
+            verifyClosed("internal_error");
+        }
+    }
+
+    @Test
     public void attachStreamEofRecordsClosedCounter() {
         try (SessionPool pool = createPool(0, 2)) {
             QuerySession session = acquireReady(pool);

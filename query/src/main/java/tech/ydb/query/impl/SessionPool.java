@@ -233,7 +233,8 @@ class SessionPool implements AutoCloseable {
                         updateProblem(PoolMetrics.Reason.fromStatusCode(th, status.getCode()));
                     }
                 }
-            }).thenRun(this::clean);
+                clean();
+            });
 
             return future;
         }
@@ -243,6 +244,8 @@ class SessionPool implements AutoCloseable {
             isStopped = true;
             if (!isStarted) {
                 destroy();
+            } else {
+                queue.deleteIfIdle(this);
             }
         }
 
@@ -273,6 +276,9 @@ class SessionPool implements AutoCloseable {
                 queue.delete(this);
             } else {
                 queue.release(this);
+                if (isStopped) {
+                    queue.deleteIfIdle(this);
+                }
             }
         }
     }
